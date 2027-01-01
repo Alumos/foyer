@@ -53,7 +53,7 @@ Emby 客户端 ─┐
 | `internal/jobs` | River 任务 | 已有 |
 | `internal/auth` | 用户、密码、会话、登录限速 | 已有 |
 | `internal/server` | HTTP 接口、网页 | 已有 |
-| `web` | 前端 | 布局、首页、系统 |
+| `web` | 前端 | 布局、登录、首页、系统 |
 | `p115client-go` | 115 接口和加密，不依赖 Foyer | 阶段 1 |
 | 账号 | 115 账号、凭据加密、限速、直链缓存 | 阶段 1 |
 | Emby | 协议适配，只做格式转换 | 阶段 1 |
