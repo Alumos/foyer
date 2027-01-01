@@ -1,6 +1,7 @@
 import { useState } from "react"
 import { ChevronRightIcon } from "lucide-react"
 
+import { AccountRow } from "@/components/account-row"
 import { FoyerMark } from "@/components/foyer-mark"
 import { NavLink } from "@/components/nav-link"
 import { ThemeMenu } from "@/components/theme-menu"
@@ -87,6 +88,7 @@ export function AppSidebar({ trail }: { trail: NavItem[] }) {
         </SidebarContent>
         <SidebarFooter>
           <ThemeMenu />
+          <AccountRow />
         </SidebarFooter>
         <SidebarRail className="sm:hidden xl:flex" />
       </Sidebar>

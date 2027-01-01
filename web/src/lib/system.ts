@@ -1,15 +1,11 @@
 import { queryOptions } from "@tanstack/react-query"
 
-type SystemStatus = { version: string; database: boolean; queue: boolean }
+import { api } from "@/lib/api"
 
-async function fetchSystem(): Promise<SystemStatus> {
-  const res = await fetch("/api/system")
-  if (!res.ok) throw new Error(`/api/system ${res.status}`)
-  return res.json()
-}
+type SystemStatus = { version: string; database: boolean; queue: boolean }
 
 export const systemQuery = queryOptions({
   queryKey: ["system"],
-  queryFn: fetchSystem,
+  queryFn: () => api<SystemStatus>("GET", "/api/system"),
   refetchInterval: 10_000,
 })

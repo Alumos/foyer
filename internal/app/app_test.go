@@ -1,12 +1,15 @@
 package app
 
 import (
+	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"io"
 	"log/slog"
 	"net"
 	"net/http"
+	"net/http/cookiejar"
 	"path/filepath"
 	"testing"
 	"testing/fstest"
@@ -31,11 +34,20 @@ func TestRun(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = pg.Close() })
 
-	// 第二次启动验证迁移可以重复执行。
-	for range 2 {
+	jar, err := cookiejar.New(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := &http.Client{Timeout: 5 * time.Second, Jar: jar}
+
+	// 第二次启动验证迁移可以重复执行，会话在重启后仍然有效。
+	for i := range 2 {
 		base, stop := start(t, pg.ConnectionURL())
-		waitFor(t, base+"/healthz", func(status int, _ map[string]any) bool { return status == 200 })
-		waitFor(t, base+"/api/system", func(_ int, body map[string]any) bool {
+		if i == 0 {
+			createAdmin(t, client, base)
+		}
+		waitFor(t, client, base+"/healthz", func(status int, _ map[string]any) bool { return status == 200 })
+		waitFor(t, client, base+"/api/system", func(_ int, body map[string]any) bool {
 			return body["database"] == true && body["queue"] == true && body["version"] == "test"
 		})
 		stop()
@@ -45,8 +57,8 @@ func TestRun(t *testing.T) {
 	if err := pg.Stop(); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, base+"/healthz", func(status int, _ map[string]any) bool { return status == 503 })
-	waitFor(t, base+"/api/system", func(_ int, body map[string]any) bool { return body["database"] == false })
+	waitFor(t, client, base+"/healthz", func(status int, _ map[string]any) bool { return status == 503 })
+	waitFor(t, client, base+"/api/system", func(status int, _ map[string]any) bool { return status == 503 })
 	stop()
 }
 
@@ -65,7 +77,7 @@ func start(t *testing.T, databaseURL string) (base string, stop func()) {
 		done <- Run(ctx, config.Config{DatabaseURL: databaseURL, ListenAddr: addr},
 			slog.New(slog.NewTextHandler(io.Discard, nil)), "test", fstest.MapFS{})
 	}()
-	waitFor(t, "http://"+addr+"/healthz", func(int, map[string]any) bool { return true })
+	waitFor(t, http.DefaultClient, "http://"+addr+"/healthz", func(int, map[string]any) bool { return true })
 
 	return "http://" + addr, func() {
 		t.Helper()
@@ -81,9 +93,24 @@ func start(t *testing.T, databaseURL string) (base string, stop func()) {
 	}
 }
 
-func waitFor(t *testing.T, url string, ok func(status int, body map[string]any) bool) {
+func createAdmin(t *testing.T, client *http.Client, base string) {
 	t.Helper()
-	client := http.Client{Timeout: 5 * time.Second}
+	body, err := json.Marshal(map[string]string{"name": "admin", "password": rand.Text()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := client.Post(base+"/api/setup", "application/json", bytes.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if res.StatusCode != http.StatusCreated {
+		t.Fatalf("创建管理员返回 %d", res.StatusCode)
+	}
+}
+
+func waitFor(t *testing.T, client *http.Client, url string, ok func(status int, body map[string]any) bool) {
+	t.Helper()
 	deadline := time.Now().Add(30 * time.Second)
 	var last any
 	for time.Now().Before(deadline) {
