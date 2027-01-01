@@ -43,7 +43,9 @@ func (h *Handler) stream(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Service Unavailable", http.StatusServiceUnavailable)
 	default:
 		w.Header().Set("Location", link)
-		w.Header().Set("Cache-Control", "no-store")
+		// 有的播放器每取一段都先回来问地址，一秒几十次。直链至少还有一分钟有效，让它先记住。
+		w.Header().Set("Cache-Control", "private, max-age=60")
+		w.Header().Set("Vary", "User-Agent")
 		w.WriteHeader(http.StatusFound)
 	}
 }

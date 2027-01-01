@@ -129,7 +129,7 @@ func (h *Handler) Wrap(next http.Handler) http.Handler {
 			handler.ServeHTTP(w, inner)
 			return
 		}
-		h.log.Debug("Emby 请求", "method", r.Method, "path", path, "client", r.UserAgent())
+		h.log.Debug("Emby 请求", "method", r.Method, "path", path, "range", r.Header.Get("Range"), "client", r.UserAgent())
 		// 由 mux 再分发一次，PathValue 才有值。
 		h.mux.ServeHTTP(w, inner)
 	})

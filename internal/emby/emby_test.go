@@ -206,12 +206,17 @@ func TestPlayer(t *testing.T) {
 			if got := w.Header().Get("Location"); w.Code != 302 || got != "https://cdn.example/pc1?ua=SenPlayer/5.0" {
 				t.Errorf("%s %s 得到 %d %q", method, path, w.Code, got)
 			}
+			if got := w.Header().Get("Cache-Control"); got != "private, max-age=60" {
+				t.Errorf("跳转的 Cache-Control = %q", got)
+			}
 		}
 	}
 	p.status(401, "GET", "/emby/Videos/"+movie.ID+"/stream", "")
 	p.token = token
 	links.err = p115.ErrBlocked
-	p.status(503, "GET", "/emby/Videos/"+movie.ID+"/stream", "")
+	if w := p.do("GET", "/emby/Videos/"+movie.ID+"/stream", ""); w.Code != 503 || w.Header().Get("Cache-Control") != "" {
+		t.Errorf("换取失败不该被缓存: %d %q", w.Code, w.Header().Get("Cache-Control"))
+	}
 
 	// 进度
 	report := func(event string, at time.Duration) {

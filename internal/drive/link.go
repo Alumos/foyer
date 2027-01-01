@@ -51,6 +51,7 @@ func (s *Service) Link(ctx context.Context, account int64, pickCode, userAgent s
 			return "", err
 		}
 		s.remember(key, link)
+		s.log.Debug("向 115 换取了直链", "account", account, "client", userAgent)
 		return link.URL, nil
 	})
 	select {
