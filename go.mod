@@ -3,6 +3,7 @@ module github.com/Alumos/foyer
 go 1.27.5
 
 require (
+	github.com/Alumos/foyer/p115client-go v0.0.0
 	github.com/fergusstrange/embedded-postgres/v2 v2.0.1
 	github.com/jackc/pgx/v5 v5.14.1
 	github.com/pressly/goose/v3 v3.30.2
@@ -28,5 +29,7 @@ require (
 	golang.org/x/sys v0.51.0 // indirect
 	golang.org/x/text v0.45.0 // indirect
 )
+
+replace github.com/Alumos/foyer/p115client-go => ./p115client-go
 
 ignore ./web/node_modules

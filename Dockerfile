@@ -9,6 +9,7 @@ RUN npm run build
 FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine AS build
 WORKDIR /src
 COPY go.mod go.sum ./
+COPY p115client-go/ p115client-go/
 RUN go mod download
 COPY cmd/ cmd/
 COPY internal/ internal/

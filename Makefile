@@ -7,9 +7,9 @@ export GOFLAGS ?= -modcacherw
 export npm_config_cache ?= $(MAIN_DIR)/.dev/npm
 export FOYER_POSTGRES_CACHE ?= $(MAIN_DIR)/.dev/postgres/cache
 
-GO_PACKAGES := ./cmd/... ./internal/... ./tools/... ./web
+GO_PACKAGES := ./cmd/... ./internal/... ./tools/... ./web github.com/Alumos/foyer/p115client-go/...
 
-.PHONY: dev web build test check progress
+.PHONY: dev web build test check progress p115
 
 dev: web/node_modules
 	go run ./tools/dev
@@ -25,13 +25,17 @@ test: web/node_modules
 	npm --prefix web test
 
 check: web/node_modules
-	test -z "$$(gofmt -l cmd internal tools web/embed.go)"
+	test -z "$$(gofmt -l cmd internal p115client-go tools web/embed.go)"
 	go vet $(GO_PACKAGES)
 	npm --prefix web run typecheck
 	npm --prefix web run lint
 
 progress:
 	go run ./tools/progress
+
+# 用真实 115 账号验证接口和直链，可用 DIR=目录ID 指定从哪里找影片。
+p115:
+	go run ./tools/p115 $(DIR)
 
 web/node_modules: web/package-lock.json
 	npm --prefix web ci

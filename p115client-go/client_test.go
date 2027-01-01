@@ -1,0 +1,276 @@
+package p115
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"crypto/rsa"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"io"
+	"math/big"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+var testCred = Credentials{UID: "u_secret", CID: "c_secret", SEID: "s_secret", KID: "k_secret"}
+
+type roundTrip func(*http.Request) (*http.Response, error)
+
+func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// fake 用处理函数代替 115。
+func fake(h http.HandlerFunc) *Client {
+	return New(roundTrip(func(r *http.Request) (*http.Response, error) {
+		w := httptest.NewRecorder()
+		h(w, r)
+		return w.Result(), nil
+	}), testCred)
+}
+
+func reply(status int, body string) *Client {
+	return fake(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(status)
+		io.WriteString(w, body)
+	})
+}
+
+// m115Server 换上测试密钥，模拟服务端的解密和加密。
+type m115Server struct{ key *rsa.PrivateKey }
+
+func newM115Server(t *testing.T) m115Server {
+	t.Helper()
+	key, err := rsa.GenerateKey(rand.Reader, 1024)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := m115Modulus
+	m115Modulus = key.N
+	t.Cleanup(func() { m115Modulus = old })
+	return m115Server{key}
+}
+
+func (s m115Server) exp(block []byte) []byte {
+	n := new(big.Int).SetBytes(block)
+	return n.Exp(n, s.key.D, s.key.N).FillBytes(make([]byte, 128))
+}
+
+func (s m115Server) open(t *testing.T, text string) (m115Key, []byte) {
+	t.Helper()
+	data, err := base64.StdEncoding.DecodeString(text)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var buf []byte
+	for chunk := range slices.Chunk(data, 128) {
+		block := s.exp(chunk)
+		if block[0] != 0 || block[1] != 2 {
+			t.Fatalf("填充不对: % x", block[:2])
+		}
+		buf = append(buf, block[2+bytes.IndexByte(block[2:], 0)+1:]...)
+	}
+	key, body := m115Key(buf[:16]), buf[16:]
+	xorBytes(body, clientKey)
+	slices.Reverse(body)
+	xorBytes(body, deriveKey(key[:], 4))
+	return key, body
+}
+
+func (s m115Server) seal(key m115Key, plain []byte) string {
+	seed := newM115Key()
+	body := bytes.Clone(plain)
+	xorBytes(body, deriveKey(key[:], 4))
+	slices.Reverse(body)
+	xorBytes(body, deriveKey(seed[:], 12))
+	var out []byte
+	for chunk := range slices.Chunk(append(seed[:], body...), 117) {
+		block := bytes.Repeat([]byte{0xff}, 128)
+		block[0], block[1], block[127-len(chunk)] = 0, 1, 0
+		copy(block[128-len(chunk):], chunk)
+		out = append(out, s.exp(block)...)
+	}
+	return base64.StdEncoding.EncodeToString(out)
+}
+
+func TestM115(t *testing.T) {
+	s := newM115Server(t)
+	for _, size := range []int{1, 2, 3, 4, 100, 101, 102, 500} {
+		plain := make([]byte, size)
+		rand.Read(plain)
+		key := newM115Key()
+		gotKey, got := s.open(t, key.encode(plain))
+		if gotKey != key || !bytes.Equal(got, plain) {
+			t.Errorf("长度 %d: 服务端解出的内容不一致", size)
+		}
+		if got, err := key.decode(s.seal(key, plain)); err != nil || !bytes.Equal(got, plain) {
+			t.Errorf("长度 %d: 客户端解出的内容不一致: %v", size, err)
+		}
+	}
+	for _, bad := range []string{"", "!", "AAAA", base64.StdEncoding.EncodeToString(make([]byte, 128))} {
+		if _, err := newM115Key().decode(bad); err == nil {
+			t.Errorf("%q 应该报错", bad)
+		}
+	}
+}
+
+func TestLink(t *testing.T) {
+	s := newM115Server(t)
+	link := func(ua, answer string) (Link, error) {
+		return fake(func(w http.ResponseWriter, r *http.Request) {
+			if got := r.Header["User-Agent"]; len(got) != 1 || got[0] != ua {
+				t.Errorf("User-Agent = %q，应为 %q", got, ua)
+			}
+			key, body := s.open(t, r.FormValue("data"))
+			if string(body) != `{"pickcode":"pc1"}` {
+				t.Errorf("请求内容 = %s", body)
+			}
+			fmt.Fprintf(w, `{"state":true,"data":%q}`, s.seal(key, []byte(answer)))
+		}).Link(t.Context(), "pc1", ua)
+	}
+
+	got, err := link("SenPlayer/1", `{"9":{"file_size":"5","url":{"url":"https://cdn.example/a.mkv?t=1800000000&f=1"}}}`)
+	if err != nil || got.URL != "https://cdn.example/a.mkv?t=1800000000&f=1" || got.Expires.Unix() != 1800000000 {
+		t.Errorf("得到 %+v, %v", got, err)
+	}
+	if _, err := link("", `{"9":{"url":{"url":"https://cdn.example/a.mkv"}}}`); err != nil {
+		t.Errorf("空 User-Agent: %v", err)
+	}
+	if _, err := link("x", `{"9":{"url":{"url":"https://cdn.example/a.mkv?f=3"}}}`); err == nil {
+		t.Error("需要 Cookie 的地址应该报错")
+	}
+	for _, answer := range []string{`{"9":{"url":false}}`, `[]`, `{}`} {
+		if _, err := link("x", answer); !errors.Is(err, ErrNotFound) {
+			t.Errorf("%s: 得到 %v", answer, err)
+		}
+	}
+	if _, err := reply(200, `{"state":true,"data":[]}`).Link(t.Context(), "pc1", ""); !errors.Is(err, ErrNotFound) {
+		t.Errorf("没有数据: 得到 %v", err)
+	}
+}
+
+func TestErrors(t *testing.T) {
+	for _, c := range []struct {
+		status int
+		body   string
+		want   error
+	}{
+		{200, `{"state":false,"errno":99,"error":"请重新登录"}`, ErrLoginRequired},
+		{200, `{"state":false,"errNo":"990001","error":"登陆超时"}`, ErrLoginRequired},
+		{200, `{"state":0,"code":40101032,"message":"请重新登录"}`, ErrLoginRequired},
+		{200, `{"state":false,"errno":911,"error":"请验证账号"}`, ErrBlocked},
+		{405, `<html>blocked</html>`, ErrBlocked},
+		{429, ``, ErrBlocked},
+		{200, `{"state":false,"errno":990003,"error":"操作失败"}`, nil},
+		{200, `<html></html>`, nil},
+		{502, ``, nil},
+	} {
+		_, err := reply(c.status, c.body).List(t.Context(), RootID, 0, 10)
+		if err == nil {
+			t.Errorf("%d %s: 应该报错", c.status, c.body)
+		}
+		for _, kind := range []error{ErrLoginRequired, ErrBlocked, ErrNotFound} {
+			if errors.Is(err, kind) != (kind == c.want) {
+				t.Errorf("%d %s: 得到 %v", c.status, c.body, err)
+			}
+		}
+	}
+}
+
+func TestList(t *testing.T) {
+	const body = `{"state":true,"cid":%s,"count":"2","path":[{"cid":0,"name":"根目录"},{"cid":"12","name":"影视"}],"data":[
+		{"cid":3012345678901234567,"pid":"12","n":"剧集","pc":"d1"},
+		{"fid":"3012345678901234568","cid":12,"n":"a.mkv","s":"73014444032","sha":"AB","pc":"p1","play_long":5400.5}]}`
+	page, err := reply(200, fmt.Sprintf(body, `"12"`)).List(t.Context(), "12", 0, 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []File{
+		{ID: "3012345678901234567", ParentID: "12", Name: "剧集", Dir: true, PickCode: "d1"},
+		{ID: "3012345678901234568", ParentID: "12", Name: "a.mkv", Size: 73014444032, SHA1: "AB", PickCode: "p1", Duration: 90 * time.Minute},
+	}
+	if !slices.Equal(page.Files, want) || page.Total != 2 || len(page.Path) != 2 || page.Path[1] != (Folder{"12", "影视"}) {
+		t.Errorf("得到 %+v", page)
+	}
+	// 目录不存在时 115 返回根目录，不能当成这个目录的内容。
+	if _, err := reply(200, fmt.Sprintf(body, `0`)).List(t.Context(), "12", 0, 50); !errors.Is(err, ErrNotFound) {
+		t.Errorf("目录不存在: 得到 %v", err)
+	}
+}
+
+func TestLogin(t *testing.T) {
+	c := fake(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/token"):
+			io.WriteString(w, `{"state":1,"data":{"uid":"q1","time":1800000000,"sign":"s1"}}`)
+		case r.URL.Path == "/get/status/":
+			if r.URL.RawQuery != "sign=s1&time=1800000000&uid=q1" {
+				t.Errorf("查询参数 = %s", r.URL.RawQuery)
+			}
+			io.WriteString(w, `{"state":1,"data":{"status":2}}`)
+		case r.URL.Path == "/app/1.0/tv/1.0/login/qrcode":
+			if r.FormValue("account") != "q1" {
+				t.Errorf("account = %q", r.FormValue("account"))
+			}
+			io.WriteString(w, `{"state":1,"data":{"user_id":123,"user_name":"n","cookie":{"UID":"a","CID":"b","SEID":"c","KID":"d"}}}`)
+		default:
+			t.Errorf("意外的请求 %s", r.URL.Path)
+		}
+	})
+	qr, err := c.NewQRCode(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status, err := c.QRStatus(t.Context(), qr); err != nil || status != QRAllowed {
+		t.Fatalf("状态 %v, %v", status, err)
+	}
+	got, err := c.Login(t.Context(), qr, "tv")
+	if err != nil || got != (Login{"123", "n", Credentials{"a", "b", "c", "d"}}) {
+		t.Errorf("得到 %+v, %v", got, err)
+	}
+	if _, err := c.Login(t.Context(), qr, "../x"); err == nil {
+		t.Error("不认识的客户端应该报错")
+	}
+	// 长轮询超时返回空数组，过期返回错误码。
+	if status, err := reply(200, `{"state":1,"data":[]}`).QRStatus(t.Context(), qr); err != nil || status != QRWaiting {
+		t.Errorf("等待中: %v, %v", status, err)
+	}
+	if status, err := reply(200, `{"state":0,"code":40199002}`).QRStatus(t.Context(), qr); err != nil || status != QRExpired {
+		t.Errorf("过期: %v, %v", status, err)
+	}
+}
+
+func TestLoggedInAndSpace(t *testing.T) {
+	for body, want := range map[string]bool{`{"state":true}`: true, `{"state":false}`: false} {
+		if got, err := reply(200, body).LoggedIn(t.Context()); err != nil || got != want {
+			t.Errorf("%s: %v, %v", body, got, err)
+		}
+	}
+	for _, body := range []string{`{}`, `<html>`} {
+		if _, err := reply(200, body).LoggedIn(t.Context()); err == nil {
+			t.Errorf("%s: 认不出的响应不能当作已退出", body)
+		}
+	}
+	got, err := reply(200, `{"state":true,"data":{"space_info":{"all_total":{"size":1.0e15},"all_use":{"size":"42"}}}}`).Space(t.Context())
+	if err != nil || got != (Space{1e15, 42}) {
+		t.Errorf("得到 %+v, %v", got, err)
+	}
+}
+
+func TestNoSecretsInErrors(t *testing.T) {
+	c := New(roundTrip(func(r *http.Request) (*http.Response, error) {
+		if !strings.Contains(r.Header.Get("Cookie"), "SEID=s_secret") {
+			t.Error("没有带上凭据")
+		}
+		return nil, context.DeadlineExceeded
+	}), testCred)
+	_, err := c.QRStatus(t.Context(), QRCode{UID: "q", Sign: "sign_secret"})
+	text := fmt.Sprintf("%v %+v %#v %v", err, testCred, testCred, Login{Credentials: testCred})
+	if !errors.Is(err, context.DeadlineExceeded) || strings.Contains(text, "secret") {
+		t.Errorf("泄露了凭据: %s", text)
+	}
+}
