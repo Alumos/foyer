@@ -28,6 +28,10 @@ const (
 	// 会话最多每小时续期一次，避免每个请求都写数据库。
 	renewAfter = time.Hour
 
+	// 两种会话不能互用：Emby 令牌会出现在播放地址里。
+	KindWeb  = "web"
+	KindEmby = "emby"
+
 	maxNameRunes     = 64
 	minPasswordRunes = 8
 	maxPasswordBytes = 1024
@@ -136,15 +140,43 @@ func (s *Service) CreateAdmin(ctx context.Context, name, password string) (Grant
 	return s.grant(ctx, user, newDevice(user.ID, hash))
 }
 
+// Device 是登录 Emby 协议的客户端。
+type Device struct{ Client, ID, Name string }
+
+// LoginEmby 校验账号密码并建立 Emby 会话。同一设备重新登录时，旧会话作废。
+func (s *Service) LoginEmby(ctx context.Context, name, password string, device Device, addr netip.Addr) (Grant, error) {
+	user, _, err := s.verify(ctx, name, password, "", addr)
+	if err != nil {
+		return Grant{}, err
+	}
+	if device.ID != "" {
+		if _, err := s.pool.Exec(ctx,
+			`DELETE FROM sessions WHERE kind = 'emby' AND user_id = $1 AND client = $2 AND device_id = $3`,
+			user.ID, device.Client, device.ID); err != nil {
+			return Grant{}, fmt.Errorf("清理旧会话: %w", err)
+		}
+	}
+	token, err := s.newSession(ctx, user.ID, KindEmby, device)
+	return Grant{User: user, Token: token}, err
+}
+
 // Login 校验账号密码并建立网页会话。device 是该浏览器以前登录成功时拿到的设备令牌，可以为空。
 //
 // 登录过的浏览器单独计数，其余按来源地址计数。这样即使反向代理后面所有人是同一个地址，
 // 别人故意输错也不会挡住管理员常用的浏览器。
 func (s *Service) Login(ctx context.Context, name, password, device string, addr netip.Addr) (Grant, error) {
+	user, device, err := s.verify(ctx, name, password, device, addr)
+	if err != nil {
+		return Grant{}, err
+	}
+	return s.grant(ctx, user, device)
+}
+
+func (s *Service) verify(ctx context.Context, name, password, device string, addr netip.Addr) (User, string, error) {
 	name = strings.TrimSpace(name)
 	user, hash, found, err := s.findUser(ctx, name)
 	if err != nil {
-		return Grant{}, err
+		return User{}, "", err
 	}
 	key := addrKey(addr)
 	if found && validDevice(device, user.ID, hash) {
@@ -153,23 +185,23 @@ func (s *Service) Login(ctx context.Context, name, password, device string, addr
 		device = ""
 	}
 	if wait := s.limiter.take(key, time.Now()); wait > 0 {
-		return Grant{}, &LimitedError{RetryAfter: wait}
+		return User{}, "", &LimitedError{RetryAfter: wait}
 	}
 
 	release, err := s.acquireHashing(ctx)
 	if err != nil {
-		return Grant{}, err
+		return User{}, "", err
 	}
 	ok := verifyPassword(hash, password)
 	release()
 	if !found || !ok {
-		return Grant{}, ErrBadCredentials
+		return User{}, "", ErrBadCredentials
 	}
 	s.limiter.refund(key)
 	if device == "" {
 		device = newDevice(user.ID, hash)
 	}
-	return s.grant(ctx, user, device)
+	return user, device, nil
 }
 
 // findUser 找不到账号时返回一个不会匹配的哈希。
@@ -190,20 +222,34 @@ func (s *Service) findUser(ctx context.Context, name string) (user User, hash st
 }
 
 func (s *Service) grant(ctx context.Context, user User, device string) (Grant, error) {
-	if _, err := s.pool.Exec(ctx, `DELETE FROM sessions WHERE expires_at <= now()`); err != nil {
-		return Grant{}, fmt.Errorf("清理过期会话: %w", err)
-	}
-	token := rand.Text()
-	if _, err := s.pool.Exec(ctx,
-		`INSERT INTO sessions (user_id, token_hash, client, expires_at) VALUES ($1, $2, 'web', $3)`,
-		user.ID, tokenHash(token), time.Now().Add(SessionTTL)); err != nil {
-		return Grant{}, fmt.Errorf("建立会话: %w", err)
-	}
-	return Grant{User: user, Token: token, Device: device}, nil
+	token, err := s.newSession(ctx, user.ID, KindWeb, Device{Client: "web"})
+	return Grant{User: user, Token: token, Device: device}, err
 }
 
-// Session 返回令牌对应的用户。renewed 为真时会话刚刚续期，Cookie 也要跟着续。
-func (s *Service) Session(ctx context.Context, token string) (user User, renewed bool, err error) {
+func (s *Service) newSession(ctx context.Context, userID int64, kind string, device Device) (token string, err error) {
+	if _, err := s.pool.Exec(ctx, `DELETE FROM sessions WHERE expires_at <= now()`); err != nil {
+		return "", fmt.Errorf("清理过期会话: %w", err)
+	}
+	token = rand.Text()
+	if _, err := s.pool.Exec(ctx, `
+		INSERT INTO sessions (user_id, token_hash, kind, client, device_id, device_name, expires_at)
+		VALUES ($1, $2, $3, $4, nullif($5, ''), nullif($6, ''), $7)`,
+		userID, tokenHash(token), kind, device.Client, device.ID, device.Name, time.Now().Add(sessionTTL(kind))); err != nil {
+		return "", fmt.Errorf("建立会话: %w", err)
+	}
+	return token, nil
+}
+
+// 电视上重新输密码很麻烦，播放器的会话留得久一些。
+func sessionTTL(kind string) time.Duration {
+	if kind == KindEmby {
+		return 365 * 24 * time.Hour
+	}
+	return SessionTTL
+}
+
+// Session 返回令牌对应的用户，令牌必须属于 kind 这种会话。renewed 为真时会话刚刚续期，Cookie 也要跟着续。
+func (s *Service) Session(ctx context.Context, kind, token string) (user User, renewed bool, err error) {
 	if token == "" {
 		return User{}, false, ErrNoSession
 	}
@@ -212,7 +258,7 @@ func (s *Service) Session(ctx context.Context, token string) (user User, renewed
 	err = s.pool.QueryRow(ctx, `
 		SELECT s.id, s.last_seen_at, u.id, u.name, u.role
 		FROM sessions s JOIN users u ON u.id = s.user_id
-		WHERE s.token_hash = $1 AND s.expires_at > now()`, tokenHash(token)).
+		WHERE s.token_hash = $1 AND s.kind = $2 AND s.expires_at > now()`, tokenHash(token), kind).
 		Scan(&id, &lastSeen, &user.ID, &user.Name, &user.Role)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return User{}, false, ErrNoSession
@@ -225,7 +271,7 @@ func (s *Service) Session(ctx context.Context, token string) (user User, renewed
 	}
 	if _, err := s.pool.Exec(ctx,
 		`UPDATE sessions SET last_seen_at = now(), expires_at = $2 WHERE id = $1`,
-		id, time.Now().Add(SessionTTL)); err != nil {
+		id, time.Now().Add(sessionTTL(kind))); err != nil {
 		return User{}, false, fmt.Errorf("续期会话: %w", err)
 	}
 	return user, true, nil

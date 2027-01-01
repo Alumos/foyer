@@ -11,7 +11,7 @@ func env(m map[string]string) func(string) string {
 }
 
 func TestLoadDefaults(t *testing.T) {
-	cfg, err := Load(env(map[string]string{"FOYER_DATABASE_URL": "postgres://u@db/foyer"}))
+	cfg, err := Load(env(map[string]string{"FOYER_DATABASE_URL": "postgres://u@db/foyer", "FOYER_DATA_DIR": "/data"}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -29,7 +29,7 @@ func TestLoadReportsEveryProblemWithoutLeakingURL(t *testing.T) {
 	if err == nil {
 		t.Fatal("应当报错")
 	}
-	for _, want := range []string{"FOYER_DATABASE_URL", "FOYER_LISTEN_ADDR", "FOYER_LOG_LEVEL"} {
+	for _, want := range []string{"FOYER_DATABASE_URL", "FOYER_DATA_DIR", "FOYER_LISTEN_ADDR", "FOYER_LOG_LEVEL"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("错误里缺少 %s: %v", want, err)
 		}

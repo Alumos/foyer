@@ -35,6 +35,7 @@ make dev
 | 环境变量 | 默认值 |
 | --- | --- |
 | `FOYER_DATABASE_URL` | 必填，`postgres://` 地址 |
+| `FOYER_DATA_DIR` | 必填，存放加密密钥；镜像内为 `/data`，要挂载并和数据库一起备份 |
 | `FOYER_LISTEN_ADDR` | `127.0.0.1:8080`，镜像内为 `0.0.0.0:8080` |
 | `FOYER_LOG_LEVEL` | `info`，可选 `debug`、`warn`、`error` |
 

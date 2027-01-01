@@ -2,7 +2,6 @@ package server
 
 import (
 	"bytes"
-	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/json"
@@ -10,41 +9,13 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 	"testing/fstest"
 
-	embeddedpostgres "github.com/fergusstrange/embedded-postgres/v2"
-	"github.com/jackc/pgx/v5/pgxpool"
-
-	"github.com/Alumos/foyer/internal/database"
+	"github.com/Alumos/foyer/internal/database/dbtest"
 )
-
-func openDatabase(t *testing.T) *pgxpool.Pool {
-	t.Helper()
-	cache, err := filepath.Abs(cmp.Or(os.Getenv("FOYER_POSTGRES_CACHE"), "../../.dev/postgres/cache"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	pg := embeddedpostgres.NewDatabase(embeddedpostgres.DefaultConfig().
-		Port(0).Database("foyer").CachePath(cache).RuntimePath(t.TempDir()))
-	if err := pg.Start(); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = pg.Close() })
-	pool, err := database.Open(t.Context(), pg.ConnectionURL())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(pool.Close)
-	if err := database.Migrate(t.Context(), pool, slog.New(slog.DiscardHandler)); err != nil {
-		t.Fatal(err)
-	}
-	return pool
-}
 
 // browser 只保存 Cookie，地址和协议由每个请求指定。
 type browser struct {
@@ -96,7 +67,7 @@ func expect(t *testing.T, w *httptest.ResponseRecorder, status int, code string)
 }
 
 func TestAuth(t *testing.T) {
-	pool := openDatabase(t)
+	pool := dbtest.Open(t)
 	var logs bytes.Buffer
 	password := rand.Text()
 	admin := credentials{Name: "Admin", Password: password}
@@ -108,8 +79,8 @@ func TestAuth(t *testing.T) {
 		if _, err := pool.Exec(t.Context(), `TRUNCATE users CASCADE`); err != nil {
 			t.Fatal(err)
 		}
-		return New(pool, slog.New(slog.NewTextHandler(&logs, nil)), "test",
-			fstest.MapFS{"index.html": {Data: []byte("<html>")}})
+		return New(Options{Pool: pool, Log: slog.New(slog.NewTextHandler(&logs, nil)), Version: "test",
+			Web: fstest.MapFS{"index.html": {Data: []byte("<html>")}}})
 	}
 
 	t.Run("并发创建只成功一个", func(t *testing.T) {

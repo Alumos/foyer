@@ -3,12 +3,14 @@ module github.com/Alumos/foyer
 go 1.27.5
 
 require (
+	github.com/Alumos/foyer/p115client-go v0.0.0
 	github.com/fergusstrange/embedded-postgres/v2 v2.0.1
 	github.com/jackc/pgx/v5 v5.14.1
 	github.com/pressly/goose/v3 v3.30.2
 	github.com/riverqueue/river v0.51.3
 	github.com/riverqueue/river/riverdriver/riverpgxv5 v0.51.3
 	golang.org/x/crypto v0.62.0
+	golang.org/x/sync v0.25.0
 )
 
 require (
@@ -24,9 +26,10 @@ require (
 	github.com/tidwall/pretty v1.2.1 // indirect
 	github.com/tidwall/sjson v1.2.5 // indirect
 	go.uber.org/multierr v1.11.0 // indirect
-	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/sys v0.51.0 // indirect
 	golang.org/x/text v0.45.0 // indirect
 )
+
+replace github.com/Alumos/foyer/p115client-go => ./p115client-go
 
 ignore ./web/node_modules

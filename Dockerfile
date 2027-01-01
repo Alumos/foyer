@@ -9,6 +9,7 @@ RUN npm run build
 FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine AS build
 WORKDIR /src
 COPY go.mod go.sum ./
+COPY p115client-go/ p115client-go/
 RUN go mod download
 COPY cmd/ cmd/
 COPY internal/ internal/
@@ -16,11 +17,13 @@ COPY web/embed.go web/
 COPY --from=web /src/web/dist web/dist
 ARG TARGETOS TARGETARCH VERSION=dev
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
-    go build -trimpath -ldflags "-s -w -X main.version=$VERSION" -o /foyer ./cmd/foyer
+    go build -trimpath -ldflags "-s -w -X main.version=$VERSION" -o /foyer ./cmd/foyer && mkdir /data
 
 FROM gcr.io/distroless/static-debian13:nonroot
 COPY --from=build /foyer /foyer
-ENV FOYER_LISTEN_ADDR=0.0.0.0:8080
+# 新建的数据卷会沿用这个目录的属主，nonroot 才能写入。
+COPY --from=build --chown=nonroot:nonroot /data /data
+ENV FOYER_LISTEN_ADDR=0.0.0.0:8080 FOYER_DATA_DIR=/data
 EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=5s --start-period=30s CMD ["/foyer", "healthcheck"]
 ENTRYPOINT ["/foyer"]
