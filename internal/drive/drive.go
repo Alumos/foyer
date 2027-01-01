@@ -103,14 +103,26 @@ func (s *Service) Accounts(ctx context.Context) ([]Account, error) {
 	return accounts, nil
 }
 
-// Remove 只删除 Foyer 里的账号，不影响 115 上的登录和文件。
+// Remove 删除 Foyer 里的账号和它的影片条目，不影响 115 上的登录和文件。
 func (s *Service) Remove(ctx context.Context, id int64) error {
-	tag, err := s.pool.Exec(ctx, `DELETE FROM drive_accounts WHERE id = $1`, id)
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		// 先删只属于这个账号的条目；删账号时文件记录会跟着删除，之后就找不到了。
+		if _, err := tx.Exec(ctx, `
+			DELETE FROM items i WHERE EXISTS (
+				SELECT FROM item_files l JOIN drive_files f ON f.id = l.file_id WHERE l.item_id = i.id AND f.account_id = $1
+			) AND NOT EXISTS (
+				SELECT FROM item_files l JOIN drive_files f ON f.id = l.file_id WHERE l.item_id = i.id AND f.account_id <> $1
+			)`, id); err != nil {
+			return err
+		}
+		tag, err := tx.Exec(ctx, `DELETE FROM drive_accounts WHERE id = $1`, id)
+		if err == nil && tag.RowsAffected() == 0 {
+			return ErrNoAccount
+		}
+		return err
+	})
 	if err != nil {
 		return fmt.Errorf("删除 115 账号: %w", err)
-	}
-	if tag.RowsAffected() == 0 {
-		return ErrNoAccount
 	}
 	s.dropLinks(id)
 	return nil

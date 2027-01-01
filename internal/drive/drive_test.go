@@ -2,7 +2,6 @@ package drive
 
 import (
 	"bytes"
-	"cmp"
 	"context"
 	"errors"
 	"log/slog"
@@ -13,35 +12,11 @@ import (
 	"testing"
 	"time"
 
-	embeddedpostgres "github.com/fergusstrange/embedded-postgres/v2"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/Alumos/foyer/internal/database"
+	"github.com/Alumos/foyer/internal/database/dbtest"
 	p115 "github.com/Alumos/foyer/p115client-go"
 )
-
-func openDatabase(t *testing.T) *pgxpool.Pool {
-	t.Helper()
-	cache, err := filepath.Abs(cmp.Or(os.Getenv("FOYER_POSTGRES_CACHE"), "../../.dev/postgres/cache"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	pg := embeddedpostgres.NewDatabase(embeddedpostgres.DefaultConfig().
-		Port(0).Database("foyer").CachePath(cache).RuntimePath(t.TempDir()))
-	if err := pg.Start(); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = pg.Close() })
-	pool, err := database.Open(t.Context(), pg.ConnectionURL())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(pool.Close)
-	if err := database.Migrate(t.Context(), pool, slog.New(slog.DiscardHandler)); err != nil {
-		t.Fatal(err)
-	}
-	return pool
-}
 
 // fake115 代替 115。没有设置的函数返回成功。
 type fake115 struct {
@@ -64,6 +39,10 @@ func (fakeClient) QRImage(context.Context, p115.QRCode) ([]byte, error) {
 	return []byte("png"), nil
 }
 func (c fakeClient) QRStatus(ctx context.Context, _ p115.QRCode) (p115.QRStatus, error) {
+	// 作废的扫码不能抢走后一次的消息。
+	if ctx.Err() != nil {
+		return 0, ctx.Err()
+	}
 	select {
 	case status := <-c.qr:
 		return status, nil
@@ -141,10 +120,10 @@ func TestLoadKeyCreatesOnceAndRejectsDamage(t *testing.T) {
 }
 
 func TestAccounts(t *testing.T) {
-	pool := openDatabase(t)
+	pool := dbtest.Open(t)
 	ctx := t.Context()
 	reset := func(t *testing.T) {
-		if _, err := pool.Exec(ctx, `TRUNCATE drive_accounts`); err != nil {
+		if _, err := pool.Exec(ctx, `TRUNCATE drive_accounts, items CASCADE`); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -286,9 +265,22 @@ func TestAccounts(t *testing.T) {
 	t.Run("删除", func(t *testing.T) {
 		reset(t)
 		s := newService(t, pool, testKey(1), &fake115{})
-		id := add(t, s, person("100", "a"))
+		id, kept := add(t, s, person("100", "a")), add(t, s, person("200", "b"))
+		for _, account := range []int64{id, kept} {
+			if _, err := pool.Exec(ctx, `
+				WITH f AS (INSERT INTO drive_files (account_id, file_id, pick_code, name, size, sha1)
+					VALUES ($1, '1', 'pc', 'x.mkv', 1, '') RETURNING id),
+				i AS (INSERT INTO items (type, title) VALUES ('movie', 'x') RETURNING id)
+				INSERT INTO item_files (item_id, file_id) SELECT i.id, f.id FROM i, f`, account); err != nil {
+				t.Fatal(err)
+			}
+		}
 		if err := s.Remove(ctx, id); err != nil {
 			t.Fatal(err)
+		}
+		var items int
+		if err := pool.QueryRow(ctx, `SELECT count(*) FROM items`).Scan(&items); err != nil || items != 1 {
+			t.Fatalf("剩下 %d 个条目，应只留另一个账号的: %v", items, err)
 		}
 		if err := s.Remove(ctx, id); !errors.Is(err, ErrNoAccount) {
 			t.Fatalf("重复删除: %v", err)

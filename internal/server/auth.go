@@ -31,7 +31,7 @@ func currentUser(ctx context.Context) auth.User {
 func (h *handler) requireSession(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		token := cookieValue(r, sessionCookie)
-		user, renewed, err := h.auth.Session(r.Context(), token)
+		user, renewed, err := h.auth.Session(r.Context(), auth.KindWeb, token)
 		if errors.Is(err, auth.ErrNoSession) {
 			needed, err := h.auth.NeedsSetup(r.Context())
 			switch {

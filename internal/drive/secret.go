@@ -3,7 +3,10 @@ package drive
 import (
 	"crypto/aes"
 	"crypto/cipher"
+	"crypto/hmac"
 	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -49,6 +52,13 @@ func LoadKey(dir string) ([]byte, error) {
 		return nil, fmt.Errorf("保存密钥: %w", err)
 	}
 	return key, nil
+}
+
+// ServerID 由密钥派生，不用另存；换了密钥，客户端会把 Foyer 当成新的服务器。
+func ServerID(key []byte) string {
+	mac := hmac.New(sha256.New, key)
+	mac.Write([]byte("foyer-server-id"))
+	return hex.EncodeToString(mac.Sum(nil)[:16])
 }
 
 func newAEAD(key []byte) (cipher.AEAD, error) {

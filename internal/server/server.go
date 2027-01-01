@@ -13,19 +13,32 @@ import (
 
 	"github.com/Alumos/foyer/internal/auth"
 	"github.com/Alumos/foyer/internal/drive"
+	"github.com/Alumos/foyer/internal/emby"
 	"github.com/Alumos/foyer/internal/jobs"
+	"github.com/Alumos/foyer/internal/library"
 )
 
 type handler struct {
 	pool    *pgxpool.Pool
 	auth    *auth.Service
 	drive   *drive.Service
+	library *library.Service
 	log     *slog.Logger
 	version string
 }
 
-func New(pool *pgxpool.Pool, drives *drive.Service, log *slog.Logger, version string, web fs.FS) http.Handler {
-	h := &handler{pool: pool, auth: auth.New(pool), drive: drives, log: log, version: version}
+// Options 是 HTTP 服务依赖的东西。
+type Options struct {
+	Pool     *pgxpool.Pool
+	Drive    *drive.Service
+	Log      *slog.Logger
+	Version  string
+	ServerID string // Emby 客户端用来认服务器
+	Web      fs.FS
+}
+
+func New(o Options) http.Handler {
+	h := &handler{pool: o.Pool, auth: auth.New(o.Pool), drive: o.Drive, library: library.New(o.Pool), log: o.Log, version: o.Version}
 
 	// 新接口注册在这里，默认都要登录。
 	api := http.NewServeMux()
@@ -35,9 +48,13 @@ func New(pool *pgxpool.Pool, drives *drive.Service, log *slog.Logger, version st
 	api.HandleFunc("GET /api/drive/accounts", requireAdmin(h.driveAccounts))
 	api.HandleFunc("POST /api/drive/accounts/{id}/check", requireAdmin(h.driveCheck))
 	api.HandleFunc("DELETE /api/drive/accounts/{id}", requireAdmin(h.driveRemove))
+	api.HandleFunc("GET /api/drive/accounts/{id}/files", requireAdmin(h.driveFiles))
 	api.HandleFunc("POST /api/drive/logins", requireAdmin(h.driveLoginStart))
 	api.HandleFunc("GET /api/drive/logins/{id}", requireAdmin(h.driveLoginStatus))
 	api.HandleFunc("DELETE /api/drive/logins/{id}", requireAdmin(h.driveLoginCancel))
+	api.HandleFunc("GET /api/library/items", h.libraryItems)
+	api.HandleFunc("POST /api/library/items", requireAdmin(h.libraryAdd))
+	api.HandleFunc("DELETE /api/library/items/{id}", requireAdmin(h.libraryRemove))
 	api.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found")
 	})
@@ -48,8 +65,9 @@ func New(pool *pgxpool.Pool, drives *drive.Service, log *slog.Logger, version st
 	mux.HandleFunc("POST /api/setup", h.setup)
 	mux.HandleFunc("POST /api/session", h.login)
 	mux.Handle("/api/", h.requireSession(api))
-	mux.Handle("/", spa(web))
-	return http.NewCrossOriginProtection().Handler(mux)
+	mux.Handle("/", spa(o.Web))
+	// Emby 接口只认令牌，不看 Cookie，不需要跨站保护。
+	return emby.New(h.auth, h.library, o.Drive, o.Log, o.ServerID).Wrap(http.NewCrossOriginProtection().Handler(mux))
 }
 
 // health 只看 Foyer 能否连上数据库，供容器健康检查使用。
