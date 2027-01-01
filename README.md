@@ -40,7 +40,7 @@ make dev
 
 ## 部署
 
-镜像尚未发布。发布后参考 [compose.example.yaml](compose.example.yaml)。
+参考 [compose.example.yaml](compose.example.yaml)。目前还没有登录功能，只在内网使用，不要映射到公网。
 
 ## 许可证
 
