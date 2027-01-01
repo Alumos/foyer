@@ -1,0 +1,88 @@
+// Package app 组装并运行整个 Foyer 服务。
+package app
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"log/slog"
+	"net"
+	"net/http"
+	"time"
+
+	"github.com/Alumos/foyer/internal/config"
+	"github.com/Alumos/foyer/internal/database"
+	"github.com/Alumos/foyer/internal/jobs"
+	"github.com/Alumos/foyer/internal/server"
+)
+
+const (
+	httpStopTimeout = 10 * time.Second
+	jobStopTimeout  = 20 * time.Second
+)
+
+// Run 一直运行到 ctx 取消，然后依次停止 HTTP、任务队列和数据库连接。
+func Run(ctx context.Context, cfg config.Config, log *slog.Logger, version string, web fs.FS) error {
+	pool, err := database.Open(ctx, cfg.DatabaseURL)
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+	if err := database.Migrate(ctx, pool, log); err != nil {
+		return err
+	}
+
+	// 先占住端口再启动任务，端口冲突时不留下跑到一半的任务。
+	listener, err := net.Listen("tcp", cfg.ListenAddr)
+	if err != nil {
+		return fmt.Errorf("监听端口: %w", err)
+	}
+	defer listener.Close()
+
+	queue, err := jobs.NewClient(pool, log)
+	if err != nil {
+		return err
+	}
+	// River 的 Start 在 ctx 取消时会立刻中断任务；这里改由下面的 Stop 控制退出。
+	if err := queue.Start(context.WithoutCancel(ctx)); err != nil {
+		return fmt.Errorf("启动任务队列: %w", err)
+	}
+
+	srv := &http.Server{
+		Handler:           server.New(pool, log, version, web),
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       2 * time.Minute,
+		ErrorLog:          slog.NewLogLogger(log.Handler(), slog.LevelWarn),
+	}
+	serveErr := make(chan error, 1)
+	go func() { serveErr <- srv.Serve(listener) }()
+	log.Info("Foyer 已启动", "addr", listener.Addr().String(), "version", version)
+
+	var runErr error
+	select {
+	case <-ctx.Done():
+		log.Info("正在停止")
+	case err := <-serveErr:
+		runErr = fmt.Errorf("HTTP 服务异常退出: %w", err)
+	}
+
+	httpCtx, cancelHTTP := context.WithTimeout(context.Background(), httpStopTimeout)
+	defer cancelHTTP()
+	if err := srv.Shutdown(httpCtx); err != nil {
+		runErr = errors.Join(runErr, fmt.Errorf("停止 HTTP 服务: %w", err), srv.Close())
+	}
+
+	jobCtx, cancelJobs := context.WithTimeout(context.Background(), jobStopTimeout)
+	defer cancelJobs()
+	if err := queue.Stop(jobCtx); err != nil {
+		log.Warn("任务未能按时结束，强制中断，下次启动后重试", "error", err)
+		forceCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := queue.StopAndCancel(forceCtx); err != nil {
+			runErr = errors.Join(runErr, fmt.Errorf("停止任务队列: %w", err))
+		}
+	}
+	log.Info("已停止")
+	return runErr
+}

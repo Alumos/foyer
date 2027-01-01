@@ -1,0 +1,34 @@
+# 依赖、缓存和开发数据都放在 .dev/，不写到项目外。CI 可用环境变量覆盖。
+export GOPATH ?= $(CURDIR)/.dev/go
+export GOCACHE ?= $(CURDIR)/.dev/go-build
+export GOFLAGS ?= -modcacherw
+export npm_config_cache ?= $(CURDIR)/.dev/npm
+
+GO_PACKAGES := ./cmd/... ./internal/... ./tools/... ./web
+
+.PHONY: dev web build test check progress
+
+dev: web/node_modules
+	go run ./tools/dev
+
+web: web/node_modules
+	npm --prefix web run build
+
+build: web
+	go build -o .dev/bin/foyer ./cmd/foyer
+
+test:
+	go test $(GO_PACKAGES)
+
+check: web/node_modules
+	test -z "$$(gofmt -l cmd internal tools web/embed.go)"
+	go vet $(GO_PACKAGES)
+	npm --prefix web run typecheck
+	npm --prefix web run lint
+
+progress:
+	go run ./tools/progress
+
+web/node_modules: web/package-lock.json
+	npm --prefix web ci
+	touch $@
