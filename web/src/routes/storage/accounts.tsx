@@ -154,7 +154,9 @@ function AccountCard({
   return (
     <Card>
       <CardHeader>
-        <CardTitle className="truncate">{account.name}</CardTitle>
+        <CardTitle className="row-span-2 self-center truncate">
+          {account.name}
+        </CardTitle>
         <CardAction className="flex items-center gap-2">
           {check.isPending ? (
             <Spinner />

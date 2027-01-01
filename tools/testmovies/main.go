@@ -36,8 +36,8 @@ func main() {
 }
 
 func run(ctx context.Context, dir string) error {
-	pg := embeddedpostgres.NewDatabase(embeddedpostgres.DefaultConfig().Port(postgresPort).Database("foyer"))
-	pool, err := database.Open(ctx, pg.ConnectionURL())
+	url := embeddedpostgres.DefaultConfig().Port(postgresPort).Database("foyer").GetConnectionURL()
+	pool, err := database.Open(ctx, url)
 	if err != nil {
 		return fmt.Errorf("连不上开发数据库，请先运行 make dev: %w", err)
 	}
