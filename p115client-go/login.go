@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
 	"net/url"
 	"slices"
 	"strconv"
@@ -102,6 +103,10 @@ func (c *Client) LoggedIn(ctx context.Context) (bool, error) {
 	const op = "检查登录状态"
 	data, err := c.send(ctx, request{op: op, url: "https://my.115.com/",
 		query: url.Values{"ct": {"guide"}, "ac": {"status"}}})
+	// 凭据无效时会跳转到登录页。
+	if e, ok := errors.AsType[*Error](err); ok && e.Status == http.StatusFound {
+		return false, nil
+	}
 	if err != nil {
 		return false, err
 	}

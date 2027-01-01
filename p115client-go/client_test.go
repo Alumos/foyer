@@ -250,6 +250,9 @@ func TestLoggedInAndSpace(t *testing.T) {
 			t.Errorf("%s: %v, %v", body, got, err)
 		}
 	}
+	if got, err := reply(302, ``).LoggedIn(t.Context()); err != nil || got {
+		t.Errorf("跳转到登录页: %v, %v", got, err)
+	}
 	for _, body := range []string{`{}`, `<html>`} {
 		if _, err := reply(200, body).LoggedIn(t.Context()); err == nil {
 			t.Errorf("%s: 认不出的响应不能当作已退出", body)
