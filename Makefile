@@ -9,7 +9,7 @@ export FOYER_POSTGRES_CACHE ?= $(MAIN_DIR)/.dev/postgres/cache
 
 GO_PACKAGES := ./cmd/... ./internal/... ./tools/... ./web github.com/Alumos/foyer/p115client-go/...
 
-.PHONY: dev web build test check progress p115
+.PHONY: dev web build test check progress p115 test-movies
 
 dev: web/node_modules
 	go run ./tools/dev
@@ -36,6 +36,10 @@ progress:
 # 用真实 115 账号验证接口和直链，可用 DIR=目录ID 指定从哪里找影片。
 p115:
 	go run ./tools/p115 $(DIR)
+
+# 把 115 某个目录里的视频直接写进 make dev 的数据库，用来实测播放器。
+test-movies:
+	go run ./tools/testmovies $(DIR)
 
 web/node_modules: web/package-lock.json
 	npm --prefix web ci

@@ -1,4 +1,5 @@
 import {
+  HardDriveIcon,
   HouseIcon,
   LibraryIcon,
   SettingsIcon,
@@ -25,6 +26,16 @@ const library = {
 export const nav: NavItem[] = [
   home,
   library,
+  {
+    label: "存储",
+    icon: HardDriveIcon,
+    children: [
+      {
+        label: "115 网盘",
+        children: [{ label: "账号", to: "/storage/accounts" }],
+      },
+    ],
+  },
   { label: "系统", icon: SettingsIcon, to: "/system" },
 ]
 

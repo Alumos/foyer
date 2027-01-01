@@ -22,7 +22,6 @@ type handler struct {
 	pool    *pgxpool.Pool
 	auth    *auth.Service
 	drive   *drive.Service
-	library *library.Service
 	log     *slog.Logger
 	version string
 }
@@ -38,7 +37,7 @@ type Options struct {
 }
 
 func New(o Options) http.Handler {
-	h := &handler{pool: o.Pool, auth: auth.New(o.Pool), drive: o.Drive, library: library.New(o.Pool), log: o.Log, version: o.Version}
+	h := &handler{pool: o.Pool, auth: auth.New(o.Pool), drive: o.Drive, log: o.Log, version: o.Version}
 
 	// 新接口注册在这里，默认都要登录。
 	api := http.NewServeMux()
@@ -48,13 +47,9 @@ func New(o Options) http.Handler {
 	api.HandleFunc("GET /api/drive/accounts", requireAdmin(h.driveAccounts))
 	api.HandleFunc("POST /api/drive/accounts/{id}/check", requireAdmin(h.driveCheck))
 	api.HandleFunc("DELETE /api/drive/accounts/{id}", requireAdmin(h.driveRemove))
-	api.HandleFunc("GET /api/drive/accounts/{id}/files", requireAdmin(h.driveFiles))
 	api.HandleFunc("POST /api/drive/logins", requireAdmin(h.driveLoginStart))
 	api.HandleFunc("GET /api/drive/logins/{id}", requireAdmin(h.driveLoginStatus))
 	api.HandleFunc("DELETE /api/drive/logins/{id}", requireAdmin(h.driveLoginCancel))
-	api.HandleFunc("GET /api/library/items", h.libraryItems)
-	api.HandleFunc("POST /api/library/items", requireAdmin(h.libraryAdd))
-	api.HandleFunc("DELETE /api/library/items/{id}", requireAdmin(h.libraryRemove))
 	api.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found")
 	})
@@ -67,7 +62,7 @@ func New(o Options) http.Handler {
 	mux.Handle("/api/", h.requireSession(api))
 	mux.Handle("/", spa(o.Web))
 	// Emby 接口只认令牌，不看 Cookie，不需要跨站保护。
-	return emby.New(h.auth, h.library, o.Drive, o.Log, o.ServerID).Wrap(http.NewCrossOriginProtection().Handler(mux))
+	return emby.New(h.auth, library.New(o.Pool), o.Drive, o.Log, o.ServerID).Wrap(http.NewCrossOriginProtection().Handler(mux))
 }
 
 // health 只看 Foyer 能否连上数据库，供容器健康检查使用。

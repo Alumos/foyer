@@ -12,6 +12,7 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as LibraryRouteImport } from './routes/library'
 import { Route as SystemRouteImport } from './routes/system'
+import { Route as StorageAccountsRouteImport } from './routes/storage/accounts'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -28,35 +29,44 @@ const SystemRoute = SystemRouteImport.update({
   path: '/system',
   getParentRoute: () => rootRouteImport,
 } as any)
+const StorageAccountsRoute = StorageAccountsRouteImport.update({
+  id: '/storage/accounts',
+  path: '/storage/accounts',
+  getParentRoute: () => rootRouteImport,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/library': typeof LibraryRoute
   '/system': typeof SystemRoute
+  '/storage/accounts': typeof StorageAccountsRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/library': typeof LibraryRoute
   '/system': typeof SystemRoute
+  '/storage/accounts': typeof StorageAccountsRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/library': typeof LibraryRoute
   '/system': typeof SystemRoute
+  '/storage/accounts': typeof StorageAccountsRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/library' | '/system'
+  fullPaths: '/' | '/library' | '/system' | '/storage/accounts'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/library' | '/system'
-  id: '__root__' | '/' | '/library' | '/system'
+  to: '/' | '/library' | '/system' | '/storage/accounts'
+  id: '__root__' | '/' | '/library' | '/system' | '/storage/accounts'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   LibraryRoute: typeof LibraryRoute
   SystemRoute: typeof SystemRoute
+  StorageAccountsRoute: typeof StorageAccountsRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -82,6 +92,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SystemRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/storage/accounts': {
+      id: '/storage/accounts'
+      path: '/storage/accounts'
+      fullPath: '/storage/accounts'
+      preLoaderRoute: typeof StorageAccountsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
@@ -89,6 +106,7 @@ const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   LibraryRoute: LibraryRoute,
   SystemRoute: SystemRoute,
+  StorageAccountsRoute: StorageAccountsRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

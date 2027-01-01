@@ -63,7 +63,7 @@ type Service struct{ pool *pgxpool.Pool }
 
 func New(pool *pgxpool.Pool) *Service { return &Service{pool} }
 
-// Add 把网盘文件添加为影片。已经添加过的只更新文件信息，返回新增的数量。
+// Add 把网盘文件直接添加为影片，跳过识别和整理，目前只供开发命令使用。已经添加过的只更新文件信息，返回新增的数量。
 func (s *Service) Add(ctx context.Context, account int64, files []p115.File) (added int, err error) {
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		added = 0
@@ -98,20 +98,6 @@ func (s *Service) Add(ctx context.Context, account int64, files []p115.File) (ad
 		return 0, fmt.Errorf("添加影片: %w", err)
 	}
 	return added, nil
-}
-
-// Remove 只从 Foyer 移除条目和播放记录，不动网盘里的文件。
-func (s *Service) Remove(ctx context.Context, id int64) error {
-	tag, err := s.pool.Exec(ctx, `
-		WITH files AS (DELETE FROM drive_files WHERE id IN (SELECT file_id FROM item_files WHERE item_id = $1))
-		DELETE FROM items WHERE id = $1`, id)
-	if err != nil {
-		return fmt.Errorf("移除影片: %w", err)
-	}
-	if tag.RowsAffected() == 0 {
-		return ErrNotFound
-	}
-	return nil
 }
 
 type Sort string
