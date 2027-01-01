@@ -21,6 +21,7 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?请在 .env 里设置 POSTGRES_PASSWORD}
       POSTGRES_DB: foyer
     volumes:
+      # 要存到指定文件夹（例如 NAS），换成：/空文件夹的路径:/var/lib/postgresql/18/docker
       - postgres:/var/lib/postgresql
     healthcheck:
       # 走 TCP：首次初始化时的临时实例只开 Unix socket，不会误报就绪。
