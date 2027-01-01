@@ -37,7 +37,7 @@ progress:
 p115:
 	go run ./tools/p115 $(DIR)
 
-# 把 115 某个目录里的视频直接写进 make dev 的数据库，用来实测播放器。
+# 从 115 网盘找几个视频写进 make dev 的数据库，用来实测播放器，可用 DIR=目录ID 指定从哪里找。
 test-movies:
 	go run ./tools/testmovies $(DIR)
 
