@@ -26,7 +26,6 @@ func TestSPA(t *testing.T) {
 		{"/assets/app-1a.js", "console.log", "public, max-age=31536000, immutable", 200},
 		{"/assets/old-9z.js", "", "", 404},
 		{"/favicon.svg", "<svg/>", "", 200},
-		{"/api/nope", "not_found", "no-store", 404},
 	}
 	for _, tt := range tests {
 		t.Run(tt.path, func(t *testing.T) {

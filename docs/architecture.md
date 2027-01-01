@@ -51,6 +51,7 @@ Emby 客户端 ─┐
 | `internal/config` | 环境变量 | 已有 |
 | `internal/database` | 连接池、表结构迁移 | 已有 |
 | `internal/jobs` | River 任务 | 已有 |
+| `internal/auth` | 用户、密码、会话、登录限速 | 已有 |
 | `internal/server` | HTTP 接口、网页 | 已有 |
 | `web` | 前端 | 布局、首页、系统 |
 | `p115client-go` | 115 接口和加密，不依赖 Foyer | 阶段 1 |
@@ -66,7 +67,7 @@ Emby 客户端 ─┐
 
 ## 3. 数据模型草案
 
-目前只有 `system_check` 和 River 自己的表，其余随阶段落地。
+目前只有 `users`、`sessions`、`system_check` 和 River 自己的表，其余随阶段落地。
 
 | 表 | 关键字段 | 说明 |
 | --- | --- | --- |
@@ -83,6 +84,13 @@ Emby 客户端 ─┐
 
 - 稳定标识是账号、文件 ID 和 SHA1。**直链不写数据库。**
 - 115 凭据加密后存库，密钥不和数据库放在一起。密钥的存放方式在阶段 1 定。
+
+### 登录与会话
+
+- 接口默认都要登录，不用登录的在 `internal/server/server.go` 里单独列出。没有会话时返回 401，`setup_required` 表示还没有管理员，`login_required` 表示要登录。
+- 密码用 Argon2id，参数随哈希保存。会话令牌随机生成，数据库只存 SHA-256。会话 30 天不用就过期。
+- Cookie 为 HttpOnly、SameSite=Strict，浏览器经 HTTPS 访问时加 Secure。反向代理要传 `X-Forwarded-Proto`。
+- 限速：连续输错 10 次后，每 30 秒恢复一次机会。登录过的浏览器带设备 Cookie，单独计数；其余按来源地址计数。这样反向代理后面共用一个地址时，别人输错不会挡住管理员常用的浏览器。计数只在内存里，重启清零。
 
 ## 4. 播放链路
 

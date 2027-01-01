@@ -11,25 +11,37 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/Alumos/foyer/internal/auth"
 	"github.com/Alumos/foyer/internal/jobs"
 )
 
 type handler struct {
 	pool    *pgxpool.Pool
+	auth    *auth.Service
 	log     *slog.Logger
 	version string
 }
 
 func New(pool *pgxpool.Pool, log *slog.Logger, version string, web fs.FS) http.Handler {
-	h := &handler{pool: pool, log: log, version: version}
+	h := &handler{pool: pool, auth: auth.New(pool), log: log, version: version}
+
+	// 新接口注册在这里，默认都要登录。
+	api := http.NewServeMux()
+	api.HandleFunc("GET /api/session", h.session)
+	api.HandleFunc("DELETE /api/session", h.logout)
+	api.HandleFunc("GET /api/system", h.system)
+	api.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) {
+		writeError(w, http.StatusNotFound, "not_found")
+	})
+
+	// 只有这里列出的不用登录。
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", h.health)
-	mux.HandleFunc("GET /api/system", h.system)
-	mux.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": "not_found"})
-	})
+	mux.HandleFunc("POST /api/setup", h.setup)
+	mux.HandleFunc("POST /api/session", h.login)
+	mux.Handle("/api/", h.requireSession(api))
 	mux.Handle("/", spa(web))
-	return mux
+	return http.NewCrossOriginProtection().Handler(mux)
 }
 
 // health 只看 Foyer 能否连上数据库，供容器健康检查使用。
