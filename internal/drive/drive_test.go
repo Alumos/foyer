@@ -20,7 +20,8 @@ import (
 
 // fake115 代替 115。没有设置的函数返回成功。
 type fake115 struct {
-	qr     chan p115.QRStatus
+	scans  []chan p115.QRStatus // 每张二维码各用一个
+	codes  atomic.Int64
 	login  p115.Login
 	space  func(p115.Credentials) (p115.Space, error)
 	link   func(pickCode, userAgent string) (p115.Link, error)
@@ -34,17 +35,15 @@ type fakeClient struct {
 
 func (f *fake115) dial(cred p115.Credentials) Client { return fakeClient{f, cred} }
 
-func (fakeClient) NewQRCode(context.Context) (p115.QRCode, error) { return p115.QRCode{UID: "qr"}, nil }
+func (c fakeClient) NewQRCode(context.Context) (p115.QRCode, error) {
+	return p115.QRCode{UID: "qr", Time: c.codes.Add(1) - 1}, nil
+}
 func (fakeClient) QRImage(context.Context, p115.QRCode) ([]byte, error) {
 	return []byte("png"), nil
 }
-func (c fakeClient) QRStatus(ctx context.Context, _ p115.QRCode) (p115.QRStatus, error) {
-	// 作废的扫码不能抢走后一次的消息。
-	if ctx.Err() != nil {
-		return 0, ctx.Err()
-	}
+func (c fakeClient) QRStatus(ctx context.Context, qr p115.QRCode) (p115.QRStatus, error) {
 	select {
-	case status := <-c.qr:
+	case status := <-c.scans[qr.Time]:
 		return status, nil
 	case <-ctx.Done():
 		return 0, ctx.Err()
@@ -236,7 +235,7 @@ func TestAccounts(t *testing.T) {
 	t.Run("扫码", func(t *testing.T) {
 		reset(t)
 		loginPoll = time.Millisecond
-		fake := &fake115{qr: make(chan p115.QRStatus), login: person("100", "a")}
+		fake := &fake115{scans: []chan p115.QRStatus{make(chan p115.QRStatus), make(chan p115.QRStatus)}, login: person("100", "a")}
 		s := newService(t, pool, testKey(1), fake)
 		if _, _, err := s.StartLogin(ctx, "toaster"); !errors.Is(err, ErrInvalidApp) {
 			t.Fatalf("应当拒绝未知客户端: %v", err)
@@ -252,9 +251,9 @@ func TestAccounts(t *testing.T) {
 		if _, err := s.LoginStatus(replaced); !errors.Is(err, ErrNoLogin) {
 			t.Fatalf("旧的扫码应当作废: %v", err)
 		}
-		fake.qr <- p115.QRScanned
+		fake.scans[1] <- p115.QRScanned
 		waitStatus(t, s, id, LoginScanned)
-		fake.qr <- p115.QRAllowed
+		fake.scans[1] <- p115.QRAllowed
 		waitStatus(t, s, id, LoginDone)
 		accounts, err := s.Accounts(ctx)
 		if err != nil || len(accounts) != 1 || accounts[0].App != "tv" || accounts[0].SpaceTotal != 100 {
