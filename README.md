@@ -4,7 +4,7 @@
 
 自托管的网盘媒体库。影片留在 115，播放器以 Emby 协议接入。
 
-目前只有项目骨架，还不能登录 115 或播放影片。
+目前有界面骨架和管理员登录，还不能连接 115 或播放影片。
 
 - [产品需求与界面](docs/product.md)
 - [架构](docs/architecture.md)
@@ -40,7 +40,7 @@ make dev
 
 ## 部署
 
-参考 [compose.example.yaml](compose.example.yaml)。目前还没有登录功能，只在内网使用，不要映射到公网。
+参考 [compose.example.yaml](compose.example.yaml)。启动后马上打开网页创建管理员：在那之前，谁先打开谁就能创建。目前建议只在内网使用。
 
 ## 许可证
 
