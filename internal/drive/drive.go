@@ -43,6 +43,10 @@ type Client interface {
 	Space(ctx context.Context) (p115.Space, error)
 	List(ctx context.Context, dir string, offset, limit int) (p115.Page, error)
 	Link(ctx context.Context, pickCode, userAgent string) (p115.Link, error)
+	Mkdir(ctx context.Context, parent, name string) (string, error)
+	Rename(ctx context.Context, fileID, name string) error
+	Move(ctx context.Context, fileIDs []string, parent string) error
+	Delete(ctx context.Context, fileIDs []string) error
 }
 
 type Account struct {
@@ -67,6 +71,9 @@ type Service struct {
 	mu    sync.Mutex
 	login *login // 同一时间只保留一次扫码
 
+	// 115 要求改动一个一个来。管理员很少同时操作，所有账号共用一把锁就够。
+	changing chan struct{}
+
 	linkMu sync.Mutex
 	links  map[linkKey]cachedLink
 	flight singleflight.Group
@@ -81,7 +88,7 @@ func New(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger, key []byte, 
 	if dial == nil {
 		dial = func(cred p115.Credentials) Client { return p115.New(nil, cred) }
 	}
-	return &Service{ctx: ctx, pool: pool, log: log, aead: aead, dial: dial, links: map[linkKey]cachedLink{}}, nil
+	return &Service{ctx: ctx, pool: pool, log: log, aead: aead, dial: dial, changing: make(chan struct{}, 1), links: map[linkKey]cachedLink{}}, nil
 }
 
 const accountColumns = `id, user_id, name, app, status, blocked_until, space_total, space_used, checked_at`
@@ -262,4 +269,39 @@ func (s *Service) List(ctx context.Context, id int64, dir string, offset, limit 
 	page, err := se.List(ctx, dir, offset, limit)
 	s.record(ctx, se, err)
 	return page, err
+}
+
+// Mkdir、Rename、Move、Delete 由用户触发，会改动网盘里的文件。
+
+func (s *Service) Mkdir(ctx context.Context, id int64, parent, name string) error {
+	return s.change(ctx, id, func(c Client) error { _, err := c.Mkdir(ctx, parent, name); return err })
+}
+
+func (s *Service) Rename(ctx context.Context, id int64, fileID, name string) error {
+	return s.change(ctx, id, func(c Client) error { return c.Rename(ctx, fileID, name) })
+}
+
+func (s *Service) Move(ctx context.Context, id int64, fileIDs []string, parent string) error {
+	return s.change(ctx, id, func(c Client) error { return c.Move(ctx, fileIDs, parent) })
+}
+
+// Delete 把文件移到 115 回收站。
+func (s *Service) Delete(ctx context.Context, id int64, fileIDs []string) error {
+	return s.change(ctx, id, func(c Client) error { return c.Delete(ctx, fileIDs) })
+}
+
+func (s *Service) change(ctx context.Context, id int64, do func(Client) error) error {
+	select {
+	case s.changing <- struct{}{}:
+		defer func() { <-s.changing }()
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	se, err := s.connect(ctx, id, false)
+	if err != nil {
+		return err
+	}
+	err = do(se.Client)
+	s.record(ctx, se, err)
+	return err
 }

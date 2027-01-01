@@ -12,6 +12,7 @@ import (
 	"math/big"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"slices"
 	"strings"
 	"testing"
@@ -183,15 +184,20 @@ func TestErrors(t *testing.T) {
 
 func TestList(t *testing.T) {
 	const body = `{"state":true,"cid":%s,"count":"2","path":[{"cid":0,"name":"根目录"},{"cid":"12","name":"影视"}],"data":[
-		{"cid":3012345678901234567,"pid":"12","n":"剧集","pc":"d1"},
-		{"fid":"3012345678901234568","cid":12,"n":"a.mkv","s":"73014444032","sha":"AB","pc":"p1","play_long":5400.5}]}`
+		{"cid":3012345678901234567,"pid":"12","n":"剧集","pc":"d1","t":"1800000000"},
+		{"fid":"3012345678901234568","cid":12,"n":"a.mkv","s":"73014444032","sha":"AB","pc":"p1","play_long":5400.5,"t":"2027-01-15 16:00"}]}`
 	page, err := reply(200, fmt.Sprintf(body, `"12"`)).List(t.Context(), "12", 0, 50)
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := []File{
-		{ID: "3012345678901234567", ParentID: "12", Name: "剧集", Dir: true, PickCode: "d1"},
-		{ID: "3012345678901234568", ParentID: "12", Name: "a.mkv", Size: 73014444032, SHA1: "AB", PickCode: "p1", Duration: 90 * time.Minute},
+		{ID: "3012345678901234567", ParentID: "12", Name: "剧集", Dir: true, PickCode: "d1", Modified: time.Unix(1800000000, 0)},
+		{ID: "3012345678901234568", ParentID: "12", Name: "a.mkv", Size: 73014444032, SHA1: "AB", PickCode: "p1", Duration: 90 * time.Minute,
+			Modified: time.Unix(1800000000, 0)},
+	}
+	// 时区写法不同，统一后再比较。
+	for i := range page.Files {
+		page.Files[i].Modified = page.Files[i].Modified.Local()
 	}
 	if !slices.Equal(page.Files, want) || page.Total != 2 || len(page.Path) != 2 || page.Path[1] != (Folder{"12", "影视"}) {
 		t.Errorf("得到 %+v", page)
@@ -199,6 +205,35 @@ func TestList(t *testing.T) {
 	// 目录不存在时 115 返回根目录，不能当成这个目录的内容。
 	if _, err := reply(200, fmt.Sprintf(body, `0`)).List(t.Context(), "12", 0, 50); !errors.Is(err, ErrNotFound) {
 		t.Errorf("目录不存在: 得到 %v", err)
+	}
+}
+
+func TestManage(t *testing.T) {
+	var path string
+	var form url.Values
+	c := fake(func(w http.ResponseWriter, r *http.Request) {
+		_ = r.ParseForm()
+		path, form = r.URL.Path, r.PostForm
+		io.WriteString(w, `{"state":true,"errno":"","cid":"99"}`)
+	})
+	check := func(err error, wantPath string, want url.Values) {
+		t.Helper()
+		if err != nil || path != wantPath || form.Encode() != want.Encode() {
+			t.Errorf("%v %s %v，应为 %s %v", err, path, form, wantPath, want)
+		}
+	}
+	created, err := c.Mkdir(t.Context(), "0", "影视")
+	check(err, "/files/add", url.Values{"pid": {"0"}, "cname": {"影视"}})
+	if created != "99" {
+		t.Errorf("新目录 %q", created)
+	}
+	check(c.Rename(t.Context(), "5", "a.mkv"), "/files/batch_rename", url.Values{"files_new_name[5]": {"a.mkv"}})
+	// 不写明同名策略时，115 会直接覆盖文件。
+	check(c.Move(t.Context(), []string{"5", "6"}, "99"), "/files/move", url.Values{"pid": {"99"}, "fid[0]": {"5"}, "fid[1]": {"6"},
+		"conflict_policy": {`{"5":{"action":"keep_both"},"6":{"action":"keep_both"}}`}})
+	check(c.Delete(t.Context(), []string{"5"}), "/rb/delete", url.Values{"fid[0]": {"5"}})
+	if err := reply(200, `{"state":false,"errno":990009}`).Delete(t.Context(), []string{"5"}); !errors.Is(err, ErrBusy) {
+		t.Errorf("繁忙: %v", err)
 	}
 }
 

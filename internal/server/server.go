@@ -47,6 +47,7 @@ func New(o Options) http.Handler {
 	api.HandleFunc("GET /api/drive/accounts", requireAdmin(h.driveAccounts))
 	api.HandleFunc("POST /api/drive/accounts/{id}/check", requireAdmin(h.driveCheck))
 	api.HandleFunc("DELETE /api/drive/accounts/{id}", requireAdmin(h.driveRemove))
+	h.registerFiles(api)
 	api.HandleFunc("POST /api/drive/logins", requireAdmin(h.driveLoginStart))
 	api.HandleFunc("GET /api/drive/logins/{id}", requireAdmin(h.driveLoginStatus))
 	api.HandleFunc("DELETE /api/drive/logins/{id}", requireAdmin(h.driveLoginCancel))

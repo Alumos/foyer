@@ -25,6 +25,7 @@ type File struct {
 	PickCode string
 	// Duration 只有 115 识别出的视频才有。
 	Duration time.Duration
+	Modified time.Time
 }
 
 type Folder struct {
@@ -58,6 +59,7 @@ func (c *Client) List(ctx context.Context, dir string, offset, limit int) (Page,
 			SHA1     string `json:"sha"`
 			PickCode string `json:"pc"`
 			Seconds  number `json:"play_long"`
+			Modified id     `json:"t"`
 		} `json:"data"`
 	}
 	err := c.call(ctx, request{op: op, url: "https://webapi.115.com/files", query: url.Values{
@@ -77,7 +79,7 @@ func (c *Client) List(ctx context.Context, dir string, offset, limit int) (Page,
 		page.Path = append(page.Path, Folder{ID: string(p.CID), Name: p.Name})
 	}
 	for _, d := range out.Data {
-		f := File{Name: d.Name, PickCode: d.PickCode}
+		f := File{Name: d.Name, PickCode: d.PickCode, Modified: parseTime(string(d.Modified))}
 		if d.FID == "" {
 			f.ID, f.ParentID, f.Dir = string(d.CID), string(d.PID), true
 		} else {
@@ -88,6 +90,55 @@ func (c *Client) List(ctx context.Context, dir string, offset, limit int) (Page,
 		page.Files = append(page.Files, f)
 	}
 	return page, nil
+}
+
+// 目录给的是时间戳，文件给的是不带时区的北京时间。
+func parseTime(s string) time.Time {
+	if n, err := strconv.ParseInt(s, 10, 64); err == nil {
+		return time.Unix(n, 0)
+	}
+	t, _ := time.ParseInLocation("2006-01-02 15:04", s, time.FixedZone("UTC+8", 8*60*60))
+	return t
+}
+
+// Mkdir 新建目录，返回新目录的 ID。
+func (c *Client) Mkdir(ctx context.Context, parent, name string) (string, error) {
+	var out struct {
+		CID id `json:"cid"`
+	}
+	err := c.call(ctx, request{op: "新建目录", url: "https://webapi.115.com/files/add",
+		form: url.Values{"pid": {parent}, "cname": {name}}}, &out)
+	return string(out.CID), err
+}
+
+// Rename 改名。文件名必须带原来的扩展名：115 不允许改扩展名，不带时会截掉最后一个句点之后的内容。
+func (c *Client) Rename(ctx context.Context, fileID, name string) error {
+	return c.call(ctx, request{op: "改名", url: "https://webapi.115.com/files/batch_rename",
+		form: url.Values{"files_new_name[" + fileID + "]": {name}}}, &struct{}{})
+}
+
+// Move 把文件或目录移到 parent 下。同名时两个都保留；115 对文件的默认做法是直接覆盖，而且不能恢复。
+func (c *Client) Move(ctx context.Context, fileIDs []string, parent string) error {
+	form, policy := url.Values{"pid": {parent}}, map[string]map[string]string{}
+	for i, fileID := range fileIDs {
+		form.Set(fmt.Sprintf("fid[%d]", i), fileID)
+		policy[fileID] = map[string]string{"action": "keep_both"}
+	}
+	data, err := json.Marshal(policy)
+	if err != nil {
+		return err
+	}
+	form.Set("conflict_policy", string(data))
+	return c.call(ctx, request{op: "移动", url: "https://webapi.115.com/files/move", form: form}, &struct{}{})
+}
+
+// Delete 把文件或目录移到 115 回收站。
+func (c *Client) Delete(ctx context.Context, fileIDs []string) error {
+	form := url.Values{}
+	for i, fileID := range fileIDs {
+		form.Set(fmt.Sprintf("fid[%d]", i), fileID)
+	}
+	return c.call(ctx, request{op: "删除", url: "https://webapi.115.com/rb/delete", form: form}, &struct{}{})
 }
 
 // Link 是一个临时直链，只能用换取时的 User-Agent 访问。
