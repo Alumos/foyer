@@ -13,6 +13,7 @@ import (
 
 	"github.com/Alumos/foyer/internal/config"
 	"github.com/Alumos/foyer/internal/database"
+	"github.com/Alumos/foyer/internal/drive"
 	"github.com/Alumos/foyer/internal/jobs"
 	"github.com/Alumos/foyer/internal/server"
 )
@@ -33,6 +34,15 @@ func Run(ctx context.Context, cfg config.Config, log *slog.Logger, version strin
 		return err
 	}
 
+	key, err := drive.LoadKey(cfg.DataDir)
+	if err != nil {
+		return err
+	}
+	drives, err := drive.New(ctx, pool, log, key, nil)
+	if err != nil {
+		return err
+	}
+
 	// 先占住端口再启动任务，端口冲突时不留下跑到一半的任务。
 	listener, err := net.Listen("tcp", cfg.ListenAddr)
 	if err != nil {
@@ -40,7 +50,7 @@ func Run(ctx context.Context, cfg config.Config, log *slog.Logger, version strin
 	}
 	defer listener.Close()
 
-	queue, err := jobs.NewClient(pool, log)
+	queue, err := jobs.NewClient(pool, drives, log)
 	if err != nil {
 		return err
 	}
@@ -50,7 +60,7 @@ func Run(ctx context.Context, cfg config.Config, log *slog.Logger, version strin
 	}
 
 	srv := &http.Server{
-		Handler:           server.New(pool, log, version, web),
+		Handler:           server.New(pool, drives, log, version, web),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       2 * time.Minute,
 		ErrorLog:          slog.NewLogLogger(log.Handler(), slog.LevelWarn),

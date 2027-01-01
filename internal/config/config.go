@@ -12,7 +12,9 @@ import (
 type Config struct {
 	DatabaseURL string
 	ListenAddr  string
-	LogLevel    slog.Level
+	// DataDir 存放密钥等不进数据库的文件。
+	DataDir  string
+	LogLevel slog.Level
 }
 
 // Load 的 getenv 通常传 os.Getenv。
@@ -20,6 +22,7 @@ func Load(getenv func(string) string) (Config, error) {
 	cfg := Config{
 		DatabaseURL: getenv("FOYER_DATABASE_URL"),
 		ListenAddr:  ListenAddr(getenv),
+		DataDir:     getenv("FOYER_DATA_DIR"),
 	}
 
 	var errs []error
@@ -28,6 +31,9 @@ func Load(getenv func(string) string) (Config, error) {
 	} else if u, err := url.Parse(cfg.DatabaseURL); err != nil || (u.Scheme != "postgres" && u.Scheme != "postgresql") {
 		// 不回显原值，里面有密码。
 		errs = append(errs, errors.New("FOYER_DATABASE_URL 不是有效的 postgres:// 地址"))
+	}
+	if cfg.DataDir == "" {
+		errs = append(errs, errors.New("FOYER_DATA_DIR 未设置"))
 	}
 	if _, _, err := net.SplitHostPort(cfg.ListenAddr); err != nil {
 		errs = append(errs, fmt.Errorf("FOYER_LISTEN_ADDR 无效: %w", err))

@@ -12,24 +12,32 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/Alumos/foyer/internal/auth"
+	"github.com/Alumos/foyer/internal/drive"
 	"github.com/Alumos/foyer/internal/jobs"
 )
 
 type handler struct {
 	pool    *pgxpool.Pool
 	auth    *auth.Service
+	drive   *drive.Service
 	log     *slog.Logger
 	version string
 }
 
-func New(pool *pgxpool.Pool, log *slog.Logger, version string, web fs.FS) http.Handler {
-	h := &handler{pool: pool, auth: auth.New(pool), log: log, version: version}
+func New(pool *pgxpool.Pool, drives *drive.Service, log *slog.Logger, version string, web fs.FS) http.Handler {
+	h := &handler{pool: pool, auth: auth.New(pool), drive: drives, log: log, version: version}
 
 	// 新接口注册在这里，默认都要登录。
 	api := http.NewServeMux()
 	api.HandleFunc("GET /api/session", h.session)
 	api.HandleFunc("DELETE /api/session", h.logout)
 	api.HandleFunc("GET /api/system", h.system)
+	api.HandleFunc("GET /api/drive/accounts", requireAdmin(h.driveAccounts))
+	api.HandleFunc("POST /api/drive/accounts/{id}/check", requireAdmin(h.driveCheck))
+	api.HandleFunc("DELETE /api/drive/accounts/{id}", requireAdmin(h.driveRemove))
+	api.HandleFunc("POST /api/drive/logins", requireAdmin(h.driveLoginStart))
+	api.HandleFunc("GET /api/drive/logins/{id}", requireAdmin(h.driveLoginStatus))
+	api.HandleFunc("DELETE /api/drive/logins/{id}", requireAdmin(h.driveLoginCancel))
 	api.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found")
 	})

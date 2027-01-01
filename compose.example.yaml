@@ -12,6 +12,10 @@ services:
       - "8080:8080"
     environment:
       FOYER_DATABASE_URL: postgres://foyer:${POSTGRES_PASSWORD:?请在 .env 里设置 POSTGRES_PASSWORD}@postgres:5432/foyer
+    volumes:
+      # 存放加密密钥。丢失后 115 账号要重新扫码，请和数据库一起备份。
+      # 要存到指定文件夹（例如 NAS），先把文件夹属主改为 65532，再换成：/文件夹的路径:/data
+      - data:/data
 
   postgres:
     image: postgres:18-alpine
@@ -31,4 +35,5 @@ services:
       retries: 20
 
 volumes:
+  data:
   postgres:

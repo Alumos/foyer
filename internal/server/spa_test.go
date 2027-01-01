@@ -14,7 +14,7 @@ func TestSPA(t *testing.T) {
 		"assets/app-1a.js": {Data: []byte("console.log(1)")},
 		"favicon.svg":      {Data: []byte("<svg/>")},
 	}
-	h := New(nil, nil, "test", web)
+	h := New(nil, nil, nil, "test", web)
 
 	tests := []struct {
 		path, body, cache string
@@ -43,7 +43,7 @@ func TestSPA(t *testing.T) {
 
 func TestSPAWithoutBuild(t *testing.T) {
 	rec := httptest.NewRecorder()
-	New(nil, nil, "test", fstest.MapFS{}).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+	New(nil, nil, nil, "test", fstest.MapFS{}).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
 	if rec.Code != http.StatusServiceUnavailable {
 		t.Fatalf("得到 %d", rec.Code)
 	}

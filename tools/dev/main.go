@@ -65,7 +65,8 @@ func run() (err error) {
 	}
 
 	foyer := exec.Command(bin)
-	foyer.Env = append(os.Environ(), "FOYER_DATABASE_URL="+pg.ConnectionURL(), "FOYER_LISTEN_ADDR="+serverAddr)
+	foyer.Env = append(os.Environ(), "FOYER_DATABASE_URL="+pg.ConnectionURL(), "FOYER_LISTEN_ADDR="+serverAddr,
+		"FOYER_DATA_DIR="+filepath.Join(root, ".dev", "data"))
 	vite := exec.Command("npm", "--prefix", "web", "run", "dev")
 	vite.Env = append(os.Environ(), "FOYER_DEV_API=http://"+serverAddr)
 	return supervise(ctx, foyer, vite)

@@ -108,7 +108,7 @@ func TestAuth(t *testing.T) {
 		if _, err := pool.Exec(t.Context(), `TRUNCATE users CASCADE`); err != nil {
 			t.Fatal(err)
 		}
-		return New(pool, slog.New(slog.NewTextHandler(&logs, nil)), "test",
+		return New(pool, nil, slog.New(slog.NewTextHandler(&logs, nil)), "test",
 			fstest.MapFS{"index.html": {Data: []byte("<html>")}})
 	}
 
