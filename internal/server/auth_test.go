@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/json"
@@ -9,6 +10,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -23,7 +25,7 @@ import (
 
 func openDatabase(t *testing.T) *pgxpool.Pool {
 	t.Helper()
-	cache, err := filepath.Abs("../../.dev/postgres/cache")
+	cache, err := filepath.Abs(cmp.Or(os.Getenv("FOYER_POSTGRES_CACHE"), "../../.dev/postgres/cache"))
 	if err != nil {
 		t.Fatal(err)
 	}

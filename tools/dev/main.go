@@ -1,9 +1,10 @@
 // Command dev 一次启动开发用的 PostgreSQL、Go 服务和 Vite。
 //
-// 所有数据都在 .dev/ 里，所有端口只监听 127.0.0.1。
+// 数据都在当前工作树的 .dev/ 里，PostgreSQL 程序由各工作树共用；所有端口只监听 127.0.0.1。
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -44,7 +45,7 @@ func run() (err error) {
 	pg := embeddedpostgres.NewDatabase(embeddedpostgres.DefaultConfig().
 		Port(postgresPort).
 		Database("foyer").
-		CachePath(filepath.Join(state, "cache")).
+		CachePath(cmp.Or(os.Getenv("FOYER_POSTGRES_CACHE"), filepath.Join(state, "cache"))).
 		RuntimePath(filepath.Join(state, "run")).
 		DataPath(filepath.Join(state, "data")).
 		// 首次运行要下载 PostgreSQL。

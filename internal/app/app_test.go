@@ -2,6 +2,7 @@ package app
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/json"
@@ -10,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/cookiejar"
+	"os"
 	"path/filepath"
 	"testing"
 	"testing/fstest"
@@ -23,7 +25,7 @@ import (
 // TestRun 用真实的 PostgreSQL 走完整个生命周期：迁移、健康检查、任务队列、
 // 优雅退出、重复启动，以及数据库掉线时的表现。
 func TestRun(t *testing.T) {
-	cache, err := filepath.Abs("../../.dev/postgres/cache")
+	cache, err := filepath.Abs(cmp.Or(os.Getenv("FOYER_POSTGRES_CACHE"), "../../.dev/postgres/cache"))
 	if err != nil {
 		t.Fatal(err)
 	}
