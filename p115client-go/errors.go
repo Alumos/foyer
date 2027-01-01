@@ -12,6 +12,8 @@ var (
 	ErrBlocked       = errors.New("115 触发风控")
 	ErrNotFound      = errors.New("115 上没有这个文件或目录")
 	ErrQRExpired     = errors.New("二维码已过期")
+	ErrExists        = errors.New("115 上已有同名目录")
+	ErrBusy          = errors.New("115 正在处理上一个操作")
 )
 
 // Error 是 115 返回的失败。Message 是 115 的原文，不含凭据。
@@ -45,6 +47,10 @@ func newError(op string, status, code int, message string) *Error {
 		e.kind = ErrNotFound
 	case code == 40199002:
 		e.kind = ErrQRExpired
+	case code == 20004:
+		e.kind = ErrExists
+	case code == 990009:
+		e.kind = ErrBusy
 	}
 	return e
 }

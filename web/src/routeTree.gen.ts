@@ -13,6 +13,7 @@ import { Route as IndexRouteImport } from './routes/index'
 import { Route as LibraryRouteImport } from './routes/library'
 import { Route as SystemRouteImport } from './routes/system'
 import { Route as StorageAccountsRouteImport } from './routes/storage/accounts'
+import { Route as StorageFilesRouteImport } from './routes/storage/files'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -34,18 +35,25 @@ const StorageAccountsRoute = StorageAccountsRouteImport.update({
   path: '/storage/accounts',
   getParentRoute: () => rootRouteImport,
 } as any)
+const StorageFilesRoute = StorageFilesRouteImport.update({
+  id: '/storage/files',
+  path: '/storage/files',
+  getParentRoute: () => rootRouteImport,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/library': typeof LibraryRoute
   '/system': typeof SystemRoute
   '/storage/accounts': typeof StorageAccountsRoute
+  '/storage/files': typeof StorageFilesRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/library': typeof LibraryRoute
   '/system': typeof SystemRoute
   '/storage/accounts': typeof StorageAccountsRoute
+  '/storage/files': typeof StorageFilesRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -53,13 +61,21 @@ export interface FileRoutesById {
   '/library': typeof LibraryRoute
   '/system': typeof SystemRoute
   '/storage/accounts': typeof StorageAccountsRoute
+  '/storage/files': typeof StorageFilesRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/library' | '/system' | '/storage/accounts'
+  fullPaths:
+    '/' | '/library' | '/system' | '/storage/accounts' | '/storage/files'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/library' | '/system' | '/storage/accounts'
-  id: '__root__' | '/' | '/library' | '/system' | '/storage/accounts'
+  to: '/' | '/library' | '/system' | '/storage/accounts' | '/storage/files'
+  id:
+    | '__root__'
+    | '/'
+    | '/library'
+    | '/system'
+    | '/storage/accounts'
+    | '/storage/files'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -67,6 +83,7 @@ export interface RootRouteChildren {
   LibraryRoute: typeof LibraryRoute
   SystemRoute: typeof SystemRoute
   StorageAccountsRoute: typeof StorageAccountsRoute
+  StorageFilesRoute: typeof StorageFilesRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -99,6 +116,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof StorageAccountsRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/storage/files': {
+      id: '/storage/files'
+      path: '/storage/files'
+      fullPath: '/storage/files'
+      preLoaderRoute: typeof StorageFilesRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
@@ -107,6 +131,7 @@ const rootRouteChildren: RootRouteChildren = {
   LibraryRoute: LibraryRoute,
   SystemRoute: SystemRoute,
   StorageAccountsRoute: StorageAccountsRoute,
+  StorageFilesRoute: StorageFilesRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

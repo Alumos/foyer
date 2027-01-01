@@ -60,6 +60,10 @@ func (c fakeClient) Space(context.Context) (p115.Space, error) {
 	return p115.Space{Total: 100, Used: 40}, nil
 }
 func (fakeClient) List(context.Context, string, int, int) (p115.Page, error) { return p115.Page{}, nil }
+func (fakeClient) Mkdir(context.Context, string, string) (string, error)     { return "", nil }
+func (fakeClient) Rename(context.Context, string, string) error              { return nil }
+func (fakeClient) Move(context.Context, []string, string) error              { return nil }
+func (fakeClient) Delete(context.Context, []string) error                    { return nil }
 func (c fakeClient) Link(_ context.Context, pickCode, userAgent string) (p115.Link, error) {
 	return c.link(pickCode, userAgent)
 }

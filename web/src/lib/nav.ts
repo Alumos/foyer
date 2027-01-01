@@ -32,7 +32,10 @@ export const nav: NavItem[] = [
     children: [
       {
         label: "115 网盘",
-        children: [{ label: "账号", to: "/storage/accounts" }],
+        children: [
+          { label: "账号", to: "/storage/accounts" },
+          { label: "网盘文件", to: "/storage/files" },
+        ],
       },
     ],
   },

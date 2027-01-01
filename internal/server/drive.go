@@ -100,6 +100,10 @@ func (h *handler) driveError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusUnprocessableEntity, "invalid_app")
 	case errors.Is(err, p115.ErrLoginRequired):
 		writeError(w, http.StatusConflict, "drive_login_required")
+	case errors.Is(err, p115.ErrExists):
+		writeError(w, http.StatusConflict, "drive_exists")
+	case errors.Is(err, p115.ErrBusy):
+		writeError(w, http.StatusConflict, "drive_busy")
 	case errors.Is(err, p115.ErrBlocked):
 		h.log.Warn("115 请求被风控拦截", "error", err)
 		writeError(w, http.StatusServiceUnavailable, "drive_blocked")
