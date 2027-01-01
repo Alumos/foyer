@@ -1,0 +1,33 @@
+# 复制为 compose.yaml，并在同目录的 .env 里设置：
+#   POSTGRES_PASSWORD=只用字母和数字的长密码
+services:
+  foyer:
+    image: ${FOYER_IMAGE:-ghcr.io/alumos/foyer:latest}
+    restart: unless-stopped
+    stop_grace_period: 40s
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "8080:8080"
+    environment:
+      FOYER_DATABASE_URL: postgres://foyer:${POSTGRES_PASSWORD:?请在 .env 里设置 POSTGRES_PASSWORD}@postgres:5432/foyer
+
+  postgres:
+    image: postgres:18-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: foyer
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?请在 .env 里设置 POSTGRES_PASSWORD}
+      POSTGRES_DB: foyer
+    volumes:
+      - postgres:/var/lib/postgresql
+    healthcheck:
+      # 走 TCP：首次初始化时的临时实例只开 Unix socket，不会误报就绪。
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "foyer", "-d", "foyer"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+volumes:
+  postgres:
