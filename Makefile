@@ -1,8 +1,11 @@
 # 依赖、缓存和开发数据都放在 .dev/，不写到项目外。CI 可用环境变量覆盖。
-export GOPATH ?= $(CURDIR)/.dev/go
-export GOCACHE ?= $(CURDIR)/.dev/go-build
+# 下载和编译缓存由所有工作树共用，放在主目录的 .dev/；数据库等开发数据各用各的。
+MAIN_DIR := $(or $(patsubst %/.git,%,$(filter %/.git,$(shell git rev-parse --path-format=absolute --git-common-dir 2>/dev/null))),$(CURDIR))
+export GOPATH ?= $(MAIN_DIR)/.dev/go
+export GOCACHE ?= $(MAIN_DIR)/.dev/go-build
 export GOFLAGS ?= -modcacherw
-export npm_config_cache ?= $(CURDIR)/.dev/npm
+export npm_config_cache ?= $(MAIN_DIR)/.dev/npm
+export FOYER_POSTGRES_CACHE ?= $(MAIN_DIR)/.dev/postgres/cache
 
 GO_PACKAGES := ./cmd/... ./internal/... ./tools/... ./web
 
