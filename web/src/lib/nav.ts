@@ -1,0 +1,51 @@
+import {
+  HouseIcon,
+  LibraryIcon,
+  SettingsIcon,
+  type LucideIcon,
+} from "lucide-react"
+
+import type { FileRouteTypes } from "../routeTree.gen"
+
+// 有 to 的是页面，有 children 的是分组，最多三级。
+export type NavItem<To extends string = FileRouteTypes["to"]> = {
+  label: string
+  icon?: LucideIcon
+} & (
+  { to: To; children?: undefined } | { to?: undefined; children: NavItem<To>[] }
+)
+
+const home = { label: "首页", icon: HouseIcon, to: "/" } satisfies NavItem
+const library = {
+  label: "媒体库",
+  icon: LibraryIcon,
+  to: "/library",
+} satisfies NavItem
+
+export const nav: NavItem[] = [
+  home,
+  library,
+  { label: "系统", icon: SettingsIcon, to: "/system" },
+]
+
+// 手机底部常用导航。
+export const tabs = [home, library]
+
+// 从一级菜单到当前页面的路径；子页面归到所属菜单，找不到时为空。
+export function findTrail<To extends string>(
+  items: NavItem<To>[],
+  pathname: string
+): NavItem<To>[] {
+  for (const item of items) {
+    if (item.children) {
+      const rest = findTrail(item.children, pathname)
+      if (rest.length > 0) return [item, ...rest]
+    } else if (
+      pathname === item.to ||
+      (item.to !== "/" && pathname.startsWith(`${item.to}/`))
+    ) {
+      return [item]
+    }
+  }
+  return []
+}
