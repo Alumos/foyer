@@ -28,7 +28,14 @@ export function ThemeMenu() {
     <SidebarMenu>
       <SidebarMenuItem>
         <DropdownMenu>
-          <DropdownMenuTrigger render={<SidebarMenuButton aria-label="外观" />}>
+          <DropdownMenuTrigger
+            render={
+              <SidebarMenuButton
+                aria-label="外观"
+                className="h-9 max-xl:h-11"
+              />
+            }
+          >
             <Current />
             <span>{themes[theme].label}</span>
           </DropdownMenuTrigger>

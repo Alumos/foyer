@@ -17,8 +17,9 @@ web: web/node_modules
 build: web
 	go build -o .dev/bin/foyer ./cmd/foyer
 
-test:
+test: web/node_modules
 	go test $(GO_PACKAGES)
+	npm --prefix web test
 
 check: web/node_modules
 	test -z "$$(gofmt -l cmd internal tools web/embed.go)"

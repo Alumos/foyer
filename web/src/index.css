@@ -5,6 +5,12 @@
 
 @custom-variant dark (&:is(.dark *));
 
+/* 平板到 1199，大屏从 1800 起，见 docs/product.md。 */
+@theme {
+  --breakpoint-xl: 75rem;
+  --breakpoint-3xl: 112.5rem;
+}
+
 @theme inline {
   --font-heading: var(--font-sans);
   --font-sans: "Geist Variable", sans-serif;
@@ -124,7 +130,8 @@
   body {
     @apply bg-background text-foreground;
   }
+  /* 正文用 text-sm：桌面 14px、手机 15px、大屏 16px，间距随之缩放。 */
   html {
-    @apply font-sans;
+    @apply font-sans max-md:text-[107.143%] 3xl:text-[114.286%];
   }
 }

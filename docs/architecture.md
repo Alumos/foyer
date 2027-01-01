@@ -52,7 +52,7 @@ Emby 客户端 ─┐
 | `internal/database` | 连接池、表结构迁移 | 已有 |
 | `internal/jobs` | River 任务 | 已有 |
 | `internal/server` | HTTP 接口、网页 | 已有 |
-| `web` | 前端 | 最小外壳，布局已确认 |
+| `web` | 前端 | 布局、首页、系统 |
 | `p115client-go` | 115 接口和加密，不依赖 Foyer | 阶段 1 |
 | 账号 | 115 账号、凭据加密、限速、直链缓存 | 阶段 1 |
 | Emby | 协议适配，只做格式转换 | 阶段 1 |

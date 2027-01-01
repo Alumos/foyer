@@ -1,6 +1,7 @@
 import * as React from "react"
 
-const query = "(max-width: 767px)"
+// 侧栏在这个宽度以下改用抽屉，与 index.css 的 xl 断点一致。
+const query = "(width < 75rem)"
 
 function subscribe(onChange: () => void) {
   const mql = window.matchMedia(query)
