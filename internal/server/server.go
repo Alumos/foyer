@@ -16,16 +16,21 @@ import (
 	"github.com/Alumos/foyer/internal/emby"
 	"github.com/Alumos/foyer/internal/jobs"
 	"github.com/Alumos/foyer/internal/library"
+	"github.com/Alumos/foyer/internal/settings"
+	"github.com/Alumos/foyer/internal/tmdb"
 )
 
 type handler struct {
-	pool    *pgxpool.Pool
-	auth    *auth.Service
-	drive   *drive.Service
-	library *library.Service
-	scans   *library.Scanner
-	log     *slog.Logger
-	version string
+	pool     *pgxpool.Pool
+	auth     *auth.Service
+	drive    *drive.Service
+	library  *library.Service
+	scans    *library.Scanner
+	identify *library.Identifier
+	settings *settings.Service
+	tmdb     *tmdb.Client
+	log      *slog.Logger
+	version  string
 }
 
 // Options 是 HTTP 服务依赖的东西。
@@ -33,6 +38,9 @@ type Options struct {
 	Pool     *pgxpool.Pool
 	Drive    *drive.Service
 	Scans    *library.Scanner
+	Identify *library.Identifier
+	Settings *settings.Service
+	TMDb     *tmdb.Client
 	Log      *slog.Logger
 	Version  string
 	ServerID string // Emby 客户端用来认服务器
@@ -40,7 +48,8 @@ type Options struct {
 }
 
 func New(o Options) http.Handler {
-	h := &handler{pool: o.Pool, auth: auth.New(o.Pool), drive: o.Drive, library: library.New(o.Pool), scans: o.Scans, log: o.Log, version: o.Version}
+	h := &handler{pool: o.Pool, auth: auth.New(o.Pool), drive: o.Drive, library: library.New(o.Pool), scans: o.Scans,
+		identify: o.Identify, settings: o.Settings, tmdb: o.TMDb, log: o.Log, version: o.Version}
 
 	// 新接口注册在这里，默认都要登录。
 	api := http.NewServeMux()
@@ -52,6 +61,7 @@ func New(o Options) http.Handler {
 	api.HandleFunc("DELETE /api/drive/accounts/{id}", requireAdmin(h.driveRemove))
 	h.registerFiles(api)
 	h.registerMedia(api)
+	h.registerIdentify(api)
 	api.HandleFunc("POST /api/drive/logins", requireAdmin(h.driveLoginStart))
 	api.HandleFunc("GET /api/drive/logins/{id}", requireAdmin(h.driveLoginStatus))
 	api.HandleFunc("DELETE /api/drive/logins/{id}", requireAdmin(h.driveLoginCancel))

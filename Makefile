@@ -9,7 +9,7 @@ export FOYER_POSTGRES_CACHE ?= $(MAIN_DIR)/.dev/postgres/cache
 
 GO_PACKAGES := ./cmd/... ./internal/... ./tools/... ./web github.com/Alumos/foyer/p115client-go/...
 
-.PHONY: dev web build test check progress p115 test-movies
+.PHONY: dev web build test check progress p115 test-movies classify
 
 dev: web/node_modules
 	go run ./tools/dev
@@ -40,6 +40,10 @@ p115:
 # 从 115 网盘找几个视频写进 make dev 的数据库，用来实测播放器，可用 DIR=目录ID 指定从哪里找。
 test-movies:
 	go run ./tools/testmovies $(DIR)
+
+# 用 TMDb 真实资料核对匹配和分类规则，要先在网页里填好 TMDb 密钥。AI=1 时改为核对 AI 识别。
+classify:
+	go run ./tools/classify
 
 web/node_modules: web/package-lock.json
 	npm --prefix web ci

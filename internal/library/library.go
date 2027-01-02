@@ -83,7 +83,10 @@ func (s *Service) Add(ctx context.Context, account int64, files []p115.File) (ad
 			if known {
 				continue
 			}
-			title, year := parseName(f.Name)
+			title, year := f.Name, 0
+			if guesses := Parse(nil, f.Name).Guesses; len(guesses) > 0 {
+				title, year = guesses[0].Titles[0], guesses[0].Year
+			}
 			if _, err := tx.Exec(ctx, `
 				WITH item AS (INSERT INTO items (type, title, year) VALUES ($1, $2, nullif($3, 0)) RETURNING id)
 				INSERT INTO item_files (item_id, file_id) SELECT id, $4 FROM item`,

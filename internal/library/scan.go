@@ -31,6 +31,8 @@ const (
 	// 网络出错时重试这么多次，间隔逐次加倍。
 	maxAttempts = 5
 	retryAfter  = 15 * time.Second
+	// 正在移动未识别的文件时，过这么久再看。
+	moveWait = 10 * time.Second
 
 	activeScan = `status IN ('queued', 'running', 'waiting')`
 )
@@ -102,11 +104,12 @@ func ready(ctx context.Context, tx pgx.Tx, account int64) error {
 	if err := lockAccount(ctx, tx, account); err != nil {
 		return err
 	}
-	var login, paused, enabled bool
+	var login, paused, enabled, moving bool
 	err := tx.QueryRow(ctx, `
 		SELECT status = 'login_required', coalesce(blocked_until > now(), false),
-			EXISTS (SELECT FROM media_folders WHERE account_id = $1 AND role = 'pending')
-		FROM drive_accounts WHERE id = $1`, account).Scan(&login, &paused, &enabled)
+			EXISTS (SELECT FROM media_folders WHERE account_id = $1 AND role = 'pending'),
+			EXISTS (SELECT FROM pending_groups WHERE account_id = $1 AND place IN ('moving', 'splitting'))
+		FROM drive_accounts WHERE id = $1`, account).Scan(&login, &paused, &enabled, &moving)
 	switch {
 	case err != nil:
 		return fmt.Errorf("查询 115 账号: %w", err)
@@ -116,6 +119,8 @@ func ready(ctx context.Context, tx pgx.Tx, account int64) error {
 		return p115.ErrLoginRequired
 	case paused:
 		return drive.ErrPaused
+	case moving:
+		return ErrMoving
 	}
 	return nil
 }
@@ -229,9 +234,10 @@ type scan struct {
 
 // scanFolder 是要看的一个目录。group 为空时是待整理本身。
 type scanFolder struct {
-	id    int64
-	group *int64
-	dir   string
+	id      int64
+	group   *int64
+	dir     string
+	folders []string // 在这一组里经过的目录名
 }
 
 // Work 看一小段时间。again 为 true 时，过 after 再来一次。
@@ -239,9 +245,18 @@ func (s *Scanner) Work(ctx context.Context, id int64, run int) (after time.Durat
 	sc := scan{id: id, run: run}
 	err = s.pool.QueryRow(ctx, `
 		UPDATE scans SET status = 'running', next_at = NULL WHERE id = $1 AND run = $2 AND `+activeScan+`
+			AND NOT EXISTS (SELECT FROM pending_groups g WHERE g.account_id = scans.account_id AND place IN ('moving', 'splitting'))
 		RETURNING account_id, pass`, id, run).Scan(&sc.account, &sc.pass)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return 0, false, nil
+		// 不是已经停止，就是正在移动未识别的文件，等移完再看。
+		var active bool
+		if err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT FROM scans WHERE id = $1 AND run = $2 AND `+activeScan+`)`, id, run).Scan(&active); err != nil {
+			return 0, false, fmt.Errorf("读取扫描: %w", err)
+		}
+		if !active {
+			return 0, false, nil
+		}
+		return moveWait, true, nil
 	}
 	if err != nil {
 		return 0, false, fmt.Errorf("读取扫描: %w", err)
@@ -298,12 +313,17 @@ func (s *Scanner) advance(ctx context.Context, sc *scan) (after time.Duration, a
 			return 0, false, err
 		}
 		if f == nil {
+			if sc.pass == 1 {
+				if err := s.cleanUnmatched(ctx, sc); err != nil {
+					return 0, false, err
+				}
+			}
 			return s.endPass(ctx, sc)
 		}
 		if time.Now().After(deadline) {
 			return 0, true, nil
 		}
-		files, err := s.listAll(ctx, sc.account, f.dir)
+		files, err := listAll(ctx, s.drive, sc.account, f.dir)
 		if errors.Is(err, p115.ErrNotFound) {
 			if f.group == nil {
 				// 待整理刚刚被删，从头核对目录。
@@ -329,8 +349,8 @@ func (s *Scanner) advance(ctx context.Context, sc *scan) (after time.Duration, a
 func (s *Scanner) nextFolder(ctx context.Context, sc *scan) (*scanFolder, error) {
 	var f scanFolder
 	err := s.pool.QueryRow(ctx, `
-		SELECT id, group_id, dir_id FROM scan_folders WHERE scan_id = $1 AND digest IS NULL ORDER BY id LIMIT 1`, sc.id).
-		Scan(&f.id, &f.group, &f.dir)
+		SELECT id, group_id, dir_id, folders FROM scan_folders WHERE scan_id = $1 AND digest IS NULL ORDER BY id LIMIT 1`, sc.id).
+		Scan(&f.id, &f.group, &f.dir, &f.folders)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -341,11 +361,11 @@ func (s *Scanner) nextFolder(ctx context.Context, sc *scan) (*scanFolder, error)
 }
 
 // listAll 读出一个目录的全部内容。翻页时目录有变化就重新读，漏看的文件会被当成已经移走。
-func (s *Scanner) listAll(ctx context.Context, account int64, dir string) ([]p115.File, error) {
+func listAll(ctx context.Context, d Drive, account int64, dir string) ([]p115.File, error) {
 	var files []p115.File
 	total, restarts := -1, 0
 	for {
-		page, err := s.drive.BackgroundList(ctx, account, dir, len(files), p115.MaxPageSize)
+		page, err := d.BackgroundList(ctx, account, dir, len(files), p115.MaxPageSize)
 		if err != nil {
 			return nil, err
 		}
@@ -427,7 +447,7 @@ func (s *Scanner) record(ctx context.Context, sc *scan, f *scanFolder, files []p
 		if _, err := tx.Exec(ctx, `
 			UPDATE scans SET folders = folders + 1, attempts = 0, videos = n.videos, subtitles = n.subtitles
 			FROM (SELECT count(*) FILTER (WHERE kind = 'video') AS videos, count(*) FILTER (WHERE kind = 'subtitle') AS subtitles
-				FROM drive_files WHERE account_id = $2 AND group_id IS NOT NULL) n
+				FROM drive_files f JOIN pending_groups g ON g.id = f.group_id WHERE g.account_id = $2 AND g.place = 'pending') n
 			WHERE id = $1`, sc.id, sc.account); err != nil {
 			return fmt.Errorf("记录扫描进度: %w", err)
 		}
@@ -451,17 +471,26 @@ func recordRoot(ctx context.Context, tx pgx.Tx, sc *scan, f *scanFolder, files [
 	// 已经不在待整理里的，清掉记录。
 	if _, err := tx.Exec(ctx, `
 		DELETE FROM drive_files f USING pending_groups g
-		WHERE g.id = f.group_id AND g.account_id = $1 AND NOT g.drive_id = ANY($2::text[])
+		WHERE g.id = f.group_id AND g.account_id = $1 AND g.place = 'pending' AND NOT g.drive_id = ANY($2::text[])
 			AND NOT EXISTS (SELECT FROM item_files WHERE file_id = f.id)`, sc.account, ids); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(ctx, `DELETE FROM pending_groups WHERE account_id = $1 AND NOT drive_id = ANY($2::text[])`, sc.account, ids); err != nil {
+	if _, err := tx.Exec(ctx, `DELETE FROM pending_groups WHERE account_id = $1 AND place = 'pending' AND NOT drive_id = ANY($2::text[])`, sc.account, ids); err != nil {
+		return err
+	}
+	// 用户从“未识别”移回来的整组，从头等它传完，再重新识别。
+	if _, err := tx.Exec(ctx, `
+		DELETE FROM file_steps s USING drive_files f, pending_groups g
+		WHERE s.file_id = f.id AND s.step = 'identify' AND s.status = 'failed' AND g.id = f.group_id
+			AND g.account_id = $1 AND g.place = 'unmatched' AND g.drive_id = ANY($2::text[])`, sc.account, ids); err != nil {
 		return err
 	}
 	rows, err := tx.Query(ctx, `
-		INSERT INTO pending_groups (account_id, drive_id, name, dir)
+		INSERT INTO pending_groups AS g (account_id, drive_id, name, dir)
 		SELECT $1, * FROM unnest($2::text[], $3::text[], $4::boolean[])
-		ON CONFLICT (account_id, drive_id) DO UPDATE SET name = EXCLUDED.name, dir = EXCLUDED.dir
+		ON CONFLICT (account_id, drive_id) DO UPDATE SET name = EXCLUDED.name, dir = EXCLUDED.dir, place = 'pending',
+			digest = CASE WHEN g.place = 'pending' THEN g.digest ELSE '' END,
+			settled_at = CASE WHEN g.place = 'pending' THEN g.settled_at END
 		RETURNING drive_id, id`, sc.account, ids, names, dirs)
 	if err != nil {
 		return err
@@ -474,17 +503,17 @@ func recordRoot(ctx context.Context, tx pgx.Tx, sc *scan, f *scanFolder, files [
 	}
 	// 第一轮看所有文件夹，之后只看还没传完的。散放的文件在这一层已经看到，每轮都核对。
 	if _, err := tx.Exec(ctx, `
-		UPDATE pending_groups SET checking_at = now() WHERE account_id = $1 AND (NOT dir OR $2 OR `+waitingGroup+`)`, sc.account, sc.pass == 1); err != nil {
+		UPDATE pending_groups SET checking_at = now() WHERE account_id = $1 AND place = 'pending' AND (NOT dir OR $2 OR `+waitingGroup+`)`, sc.account, sc.pass == 1); err != nil {
 		return err
 	}
 	if _, err := tx.Exec(ctx, `
 		INSERT INTO scan_folders (scan_id, group_id, dir_id)
-		SELECT $1, id, drive_id FROM pending_groups WHERE account_id = $2 AND dir AND checking_at = now() ORDER BY name, id`, sc.id, sc.account); err != nil {
+		SELECT $1, id, drive_id FROM pending_groups WHERE account_id = $2 AND place = 'pending' AND dir AND checking_at = now() ORDER BY name, id`, sc.id, sc.account); err != nil {
 		return err
 	}
 	for _, file := range files {
 		if loose := members[file.ID]; len(loose) > 0 {
-			if err := saveFiles(ctx, tx, sc.account, groups[file.ID], loose); err != nil {
+			if err := saveFiles(ctx, tx, sc.account, groups[file.ID], []string{}, loose); err != nil {
 				return err
 			}
 			digest, complete := summarize(loose)
@@ -531,21 +560,22 @@ func groupLoose(files []p115.File) map[string][]p115.File {
 }
 
 func recordFolder(ctx context.Context, tx pgx.Tx, sc *scan, f *scanFolder, files []p115.File) error {
-	var dirs []string
+	var dirs, names []string
 	var media []p115.File
 	for _, file := range files {
 		if file.Dir {
-			dirs = append(dirs, file.ID)
+			dirs, names = append(dirs, file.ID), append(names, file.Name)
 		} else if fileKind(file.Name) != "" {
 			media = append(media, file)
 		}
 	}
 	if _, err := tx.Exec(ctx, `
-		INSERT INTO scan_folders (scan_id, group_id, dir_id) SELECT $1, $2, unnest($3::text[])
-		ON CONFLICT (scan_id, dir_id) DO NOTHING`, sc.id, *f.group, dirs); err != nil {
+		INSERT INTO scan_folders (scan_id, group_id, dir_id, folders)
+		SELECT $1, $2, d.id, $5::text[] || d.name FROM unnest($3::text[], $4::text[]) AS d (id, name)
+		ON CONFLICT (scan_id, dir_id) DO NOTHING`, sc.id, *f.group, dirs, names, f.folders); err != nil {
 		return err
 	}
-	if err := saveFiles(ctx, tx, sc.account, *f.group, media); err != nil {
+	if err := saveFiles(ctx, tx, sc.account, *f.group, f.folders, media); err != nil {
 		return err
 	}
 	digest, complete := summarize(files)
@@ -580,7 +610,7 @@ func summarize(files []p115.File) (digest string, complete bool) {
 }
 
 // saveFiles 记下视频和字幕。内容换过的文件，步骤从头来。
-func saveFiles(ctx context.Context, tx pgx.Tx, account, group int64, files []p115.File) error {
+func saveFiles(ctx context.Context, tx pgx.Tx, account, group int64, folders []string, files []p115.File) error {
 	if len(files) == 0 {
 		return nil
 	}
@@ -598,17 +628,24 @@ func saveFiles(ctx context.Context, tx pgx.Tx, account, group int64, files []p11
 		WHERE s.file_id = f.id AND f.account_id = $1 AND f.file_id = n.file_id AND f.sha1 <> n.sha1`, account, ids, sha1s); err != nil {
 		return err
 	}
+	// 用户从“未识别”移回来的，重新识别。
+	if _, err := tx.Exec(ctx, `
+		DELETE FROM file_steps s USING drive_files f, pending_groups g
+		WHERE s.file_id = f.id AND s.step = 'identify' AND s.status = 'failed' AND f.account_id = $1 AND f.file_id = ANY($2::text[])
+			AND g.id = f.group_id AND g.id <> $3 AND g.place = 'unmatched'`, account, ids, group); err != nil {
+		return err
+	}
 	_, err := tx.Exec(ctx, `
 		WITH saved AS (
-			INSERT INTO drive_files (account_id, group_id, seen_at, file_id, parent_id, pick_code, name, sha1, kind, size, duration_ms, complete)
-			SELECT $1, $2, now(), * FROM unnest($3::text[], $4::text[], $5::text[], $6::text[], $7::text[], $8::text[], $9::bigint[], $10::bigint[], $11::boolean[])
-			ON CONFLICT (account_id, file_id) DO UPDATE SET group_id = EXCLUDED.group_id, seen_at = EXCLUDED.seen_at,
+			INSERT INTO drive_files (account_id, group_id, folders, seen_at, file_id, parent_id, pick_code, name, sha1, kind, size, duration_ms, complete)
+			SELECT $1, $2, $12::text[], now(), * FROM unnest($3::text[], $4::text[], $5::text[], $6::text[], $7::text[], $8::text[], $9::bigint[], $10::bigint[], $11::boolean[])
+			ON CONFLICT (account_id, file_id) DO UPDATE SET group_id = EXCLUDED.group_id, folders = EXCLUDED.folders, seen_at = EXCLUDED.seen_at,
 				parent_id = EXCLUDED.parent_id, pick_code = EXCLUDED.pick_code, name = EXCLUDED.name, sha1 = EXCLUDED.sha1,
 				kind = EXCLUDED.kind, size = EXCLUDED.size, duration_ms = EXCLUDED.duration_ms, complete = EXCLUDED.complete
 			RETURNING id, kind)
 		INSERT INTO file_steps (file_id, step) SELECT id, 'scan' FROM saved WHERE kind = 'video'
 		ON CONFLICT (file_id, step) DO NOTHING`,
-		account, group, ids, parents, picks, names, sha1s, kinds, sizes, durations, complete)
+		account, group, ids, parents, picks, names, sha1s, kinds, sizes, durations, complete, folders)
 	return err
 }
 
@@ -651,6 +688,44 @@ func settle(ctx context.Context, tx pgx.Tx, group int64, digest string, complete
 	return err
 }
 
+// cleanUnmatched 清掉已经不在“未识别”里的记录，用户在 115 上删掉或移走后，待处理里就不再出现。
+func (s *Scanner) cleanUnmatched(ctx context.Context, sc *scan) error {
+	var dir string
+	err := s.pool.QueryRow(ctx, `
+		SELECT dir_id FROM media_folders WHERE account_id = $1 AND role = 'unmatched'
+			AND EXISTS (SELECT FROM pending_groups WHERE account_id = $1 AND place = 'unmatched')`, sc.account).Scan(&dir)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("查询未识别目录: %w", err)
+	}
+	files, err := listAll(ctx, s.drive, sc.account, dir)
+	if err != nil {
+		return err
+	}
+	ids := []string{}
+	for _, f := range files {
+		ids = append(ids, f.ID)
+	}
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if err := locked(ctx, tx, sc); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `
+			DELETE FROM drive_files f USING pending_groups g
+			WHERE g.id = f.group_id AND g.account_id = $1 AND g.place = 'unmatched' AND NOT g.drive_id = ANY($2::text[])
+				AND NOT EXISTS (SELECT FROM item_files WHERE file_id = f.id)`, sc.account, ids); err != nil {
+			return fmt.Errorf("清理未识别的记录: %w", err)
+		}
+		if _, err := tx.Exec(ctx, `
+			DELETE FROM pending_groups WHERE account_id = $1 AND place = 'unmatched' AND NOT drive_id = ANY($2::text[])`, sc.account, ids); err != nil {
+			return fmt.Errorf("清理未识别的记录: %w", err)
+		}
+		return nil
+	})
+}
+
 // endPass 在一轮看完后决定是结束，还是过一会再看没传完的。
 func (s *Scanner) endPass(ctx context.Context, sc *scan) (after time.Duration, again bool, err error) {
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
@@ -662,7 +737,7 @@ func (s *Scanner) endPass(ctx context.Context, sc *scan) (after time.Duration, a
 		if err := tx.QueryRow(ctx, `
 			SELECT min(CASE WHEN complete THEN greatest($2 - age, 0) ELSE least(greatest(age / 2, $2), $3) END)::float8
 			FROM (SELECT complete, extract(epoch FROM now() - changed_at)::float8 AS age FROM pending_groups
-				WHERE account_id = $1 AND `+waitingGroup+`) g`,
+				WHERE account_id = $1 AND place = 'pending' AND `+waitingGroup+`) g`,
 			sc.account, settleAfter.Seconds(), maxRecheck.Seconds()).Scan(&seconds); err != nil {
 			return fmt.Errorf("结束一轮扫描: %w", err)
 		}

@@ -21,11 +21,13 @@ import (
 
 // fakeDrive 是内存里的网盘，键是编号。
 type fakeDrive struct {
-	files  map[string]p115.File
-	lists  []string // 后台列过的目录
-	mkdirs []string
-	err    error
-	onList func(dir string)
+	files   map[string]p115.File
+	lists   []string // 后台列过的目录
+	mkdirs  []string
+	moves   []string
+	err     error
+	moveErr error
+	onList  func(dir string)
 }
 
 func (d *fakeDrive) put(id, parent, name string) {
@@ -77,6 +79,26 @@ func (d *fakeDrive) Mkdir(_ context.Context, _ int64, parent, name string) (stri
 	id := fmt.Sprint(9000 + len(d.mkdirs))
 	d.put(id, parent, name)
 	return id, nil
+}
+
+func (d *fakeDrive) BackgroundMkdir(ctx context.Context, account int64, parent, name string) (string, error) {
+	return d.Mkdir(ctx, account, parent, name)
+}
+
+func (d *fakeDrive) BackgroundMove(_ context.Context, _ int64, ids []string, parent string) error {
+	if d.moveErr != nil {
+		return d.moveErr
+	}
+	for _, id := range ids {
+		f, ok := d.files[id]
+		if !ok {
+			return p115.ErrNotFound
+		}
+		f.ParentID = parent
+		d.files[id] = f
+		d.moves = append(d.moves, id+"→"+parent)
+	}
+	return nil
 }
 
 type fixture struct {
@@ -414,7 +436,7 @@ func TestListAll(t *testing.T) {
 			delete(f.disk.files, "10000")
 		}
 	}
-	files, err := f.listAll(t.Context(), f.account, "1")
+	files, err := listAll(t.Context(), f.disk, f.account, "1")
 	if err != nil || len(files) != p115.MaxPageSize+4 || calls != 4 {
 		t.Errorf("读到 %d 个，请求 %d 次，%v", len(files), calls, err)
 	}

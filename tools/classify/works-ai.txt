@@ -1,0 +1,11 @@
+# 规则认不准、要靠 AI 的名称，只在 AI=1 时跑。最后两条认不出才对。
+movie_western | 指环王：护戒使者 (2001).mkv
+series_western | 双城之战 (2021)/S01E01.mkv
+series_chinese | 繁花/第05集.mp4
+series_chinese | 漫长的季节/03.mp4
+movie_chinese | 让子弹飞.国语中字.1080p.mp4
+series_anime | 进击的巨人 最终季/05.mkv
+series_anime | [Group] Sousou no Frieren - 05 [1080p].mkv
+movie_western | lotr.fellowship.extended.2160p.mkv
+none | a1b2c3d4.mkv
+none | 新建文件夹/VID_20240101_120000.mp4

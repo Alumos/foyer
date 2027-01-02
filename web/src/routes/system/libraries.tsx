@@ -1,31 +1,11 @@
 import { useState, type FormEvent } from "react"
-import {
-  closestCenter,
-  DndContext,
-  KeyboardSensor,
-  PointerSensor,
-  useSensor,
-  useSensors,
-  type DragEndEvent,
-} from "@dnd-kit/core"
-import {
-  restrictToParentElement,
-  restrictToVerticalAxis,
-} from "@dnd-kit/modifiers"
-import {
-  arrayMove,
-  SortableContext,
-  sortableKeyboardCoordinates,
-  useSortable,
-  verticalListSortingStrategy,
-} from "@dnd-kit/sortable"
-import { CSS } from "@dnd-kit/utilities"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { createFileRoute } from "@tanstack/react-router"
-import { GripVerticalIcon, PencilIcon } from "lucide-react"
+import { PencilIcon } from "lucide-react"
 
 import { SubmitButton } from "@/components/file-dialogs"
 import { ServiceDown } from "@/components/service-down"
+import { SortableList } from "@/components/sortable-list"
 import { Alert, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -71,22 +51,8 @@ function Libraries() {
     onSettled: () => queryClient.invalidateQueries({ queryKey }),
   })
 
-  const sensors = useSensors(
-    useSensor(PointerSensor),
-    useSensor(KeyboardSensor, {
-      coordinateGetter: sortableKeyboardCoordinates,
-    })
-  )
-
   if (isError) return <ServiceDown />
   if (!libraries) return <Skeleton className="h-96 max-w-2xl rounded-xl" />
-
-  function drop({ active, over }: DragEndEvent) {
-    if (!libraries || !over || active.id === over.id) return
-    const index = (id: unknown) => libraries.findIndex((l) => l.id === id)
-    const next = arrayMove(libraries, index(active.id), index(over.id))
-    save.mutate({ next, run: () => sortLibraries(next.map(({ id }) => id)) })
-  }
 
   function toggle(library: Library, enabled: boolean) {
     save.mutate({
@@ -106,29 +72,23 @@ function Libraries() {
       )}
       <Card className="py-1">
         <CardContent className="px-2">
-          <DndContext
-            sensors={sensors}
-            collisionDetection={closestCenter}
-            modifiers={[restrictToVerticalAxis, restrictToParentElement]}
-            accessibility={{ announcements, screenReaderInstructions }}
-            onDragEnd={drop}
+          <SortableList
+            items={libraries}
+            onSort={(next) =>
+              save.mutate({
+                next,
+                run: () => sortLibraries(next.map(({ id }) => id)),
+              })
+            }
           >
-            <SortableContext
-              items={libraries}
-              strategy={verticalListSortingStrategy}
-            >
-              <ul className="flex flex-col divide-y">
-                {libraries.map((library) => (
-                  <LibraryRow
-                    key={library.id}
-                    library={library}
-                    onRename={() => setRenaming(library)}
-                    onToggle={(enabled) => toggle(library, enabled)}
-                  />
-                ))}
-              </ul>
-            </SortableContext>
-          </DndContext>
+            {(library) => (
+              <LibraryRow
+                library={library}
+                onRename={() => setRenaming(library)}
+                onToggle={(enabled) => toggle(library, enabled)}
+              />
+            )}
+          </SortableList>
         </CardContent>
       </Card>
       {renaming && (
@@ -141,17 +101,6 @@ function Libraries() {
   )
 }
 
-// dnd-kit 默认用英文播报。
-const screenReaderInstructions = {
-  draggable: "按空格键拿起，用上下方向键移动，再按空格键放下，按 Esc 取消。",
-}
-const announcements = {
-  onDragStart: () => "已拿起",
-  onDragOver: () => undefined,
-  onDragEnd: () => "已放下",
-  onDragCancel: () => "已取消",
-}
-
 function LibraryRow({
   library,
   onRename,
@@ -161,37 +110,10 @@ function LibraryRow({
   onRename: () => void
   onToggle: (enabled: boolean) => void
 }) {
-  const { id, name, kind, enabled, fallback } = library
-  const {
-    attributes,
-    listeners,
-    setNodeRef,
-    setActivatorNodeRef,
-    transform,
-    transition,
-    isDragging,
-  } = useSortable({ id })
+  const { name, kind, enabled, fallback } = library
 
   return (
-    <li
-      ref={setNodeRef}
-      style={{ transform: CSS.Translate.toString(transform), transition }}
-      className={cn(
-        "flex items-center gap-2 bg-card py-1.5",
-        isDragging && "relative z-10 shadow-md"
-      )}
-    >
-      <Button
-        ref={setActivatorNodeRef}
-        variant="ghost"
-        size="icon-sm"
-        className="cursor-grab touch-none text-muted-foreground max-xl:size-11"
-        {...attributes}
-        {...listeners}
-        aria-label={`移动${name}`}
-      >
-        <GripVerticalIcon />
-      </Button>
+    <>
       <span
         className={cn(
           "min-w-0 flex-1 truncate",
@@ -217,7 +139,7 @@ function LibraryRow({
         disabled={fallback}
         onCheckedChange={onToggle}
       />
-    </li>
+    </>
   )
 }
 

@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net"
 	"net/url"
+	"strconv"
 )
 
 type Config struct {
@@ -15,6 +16,8 @@ type Config struct {
 	// DataDir 存放密钥等不进数据库的文件。
 	DataDir  string
 	LogLevel slog.Level
+	// DriveReadOnly 为 true 时，识别失败的不移到“未识别”，供开发时保护真实文件。
+	DriveReadOnly bool
 }
 
 // Load 的 getenv 通常传 os.Getenv。
@@ -41,6 +44,12 @@ func Load(getenv func(string) string) (Config, error) {
 	if v := getenv("FOYER_LOG_LEVEL"); v != "" {
 		if err := cfg.LogLevel.UnmarshalText([]byte(v)); err != nil {
 			errs = append(errs, fmt.Errorf("FOYER_LOG_LEVEL 无效: %w", err))
+		}
+	}
+	if v := getenv("FOYER_DRIVE_READONLY"); v != "" {
+		var err error
+		if cfg.DriveReadOnly, err = strconv.ParseBool(v); err != nil {
+			errs = append(errs, errors.New("FOYER_DRIVE_READONLY 只能是 true 或 false"))
 		}
 	}
 	return cfg, errors.Join(errs...)

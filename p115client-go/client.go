@@ -48,8 +48,18 @@ type Client struct {
 	cred Credentials
 }
 
-// New 的 transport 为 nil 时使用默认值。扫码登录之前 cred 留空。
+// direct 始终直连。Go 的默认连接会读环境变量里的代理，凭据不应该经过它。
+var direct = func() *http.Transport {
+	t := http.DefaultTransport.(*http.Transport).Clone()
+	t.Proxy = nil
+	return t
+}()
+
+// New 的 transport 为 nil 时直连 115，不使用任何代理。扫码登录之前 cred 留空。
 func New(transport http.RoundTripper, cred Credentials) *Client {
+	if transport == nil {
+		transport = direct
+	}
 	return &Client{cred: cred, http: &http.Client{
 		Transport: transport,
 		// 扫码状态是长轮询，约 30 秒返回。

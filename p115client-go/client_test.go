@@ -318,3 +318,11 @@ func TestNoSecretsInErrors(t *testing.T) {
 		t.Errorf("泄露了凭据: %s", text)
 	}
 }
+
+// 115 始终直连，环境变量里有代理也不用。
+func TestDirect(t *testing.T) {
+	c := New(nil, testCred)
+	if transport, ok := c.http.Transport.(*http.Transport); !ok || transport.Proxy != nil {
+		t.Fatal("默认连接不能使用代理")
+	}
+}

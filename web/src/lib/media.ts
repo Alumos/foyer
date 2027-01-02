@@ -122,7 +122,7 @@ export type FileTask = {
   group: string
   size: number
   step: (typeof steps)[number]
-  status: "pending" | "running" | "done" | "failed"
+  status: "pending" | "running" | "done" | "failed" | "skipped"
   reason: string
   updatedAt: string
 }
@@ -152,9 +152,16 @@ export function tasksQuery(filter: TaskFilter) {
 }
 
 export function countTasks(counts: TaskPage["counts"]) {
-  const { pending = 0, running = 0, failed = 0, done = 0 } = counts
+  const { pending = 0, running = 0, failed = 0, skipped = 0 } = counts
   const open = pending + running
+  const done = (counts.done ?? 0) + skipped
   return { all: open + failed + done, open, failed, done }
+}
+
+const identifyReasons: Record<string, string> = {
+  tmdb_key: "等待填写 TMDb 密钥",
+  tmdb_down: "连不上 TMDb，稍后重试",
+  ai_down: "AI 没有响应，稍后重试",
 }
 
 /** 一个视频现在的情况，用一句话说。 */
@@ -166,6 +173,10 @@ export function taskText({
   if (status === "done") return step === "ingest" ? "已入库" : "已完成"
   if (step === "scan") {
     return reason === "incomplete" ? "一直没有传完" : "等待传完"
+  }
+  if (status === "skipped") return "花絮，和正片一起整理"
+  if (step === "identify" && identifyReasons[reason]) {
+    return identifyReasons[reason]
   }
   const label = stepLabels[step]
   if (status === "failed") return `${label}失败`
@@ -189,6 +200,7 @@ const messages: Record<string, string> = {
   not_found: "已经不存在，请刷新",
   folder_conflict: "三个目录不能相同、互相包含，也不能是全部文件",
   scan_active: "这个账号正在扫描，请先停止",
+  unmatched_moving: "正在移动未识别的文件，请稍后再试",
   scan_stale: "这次扫描不能继续，请重新扫描",
   media_not_enabled: "这个账号还没有启用",
   name_taken: "已有同名的分类",

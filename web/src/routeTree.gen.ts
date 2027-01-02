@@ -11,11 +11,14 @@
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as LibraryRouteImport } from './routes/library'
+import { Route as OrganizePendingRouteImport } from './routes/organize/pending'
 import { Route as StorageAccountsRouteImport } from './routes/storage/accounts'
 import { Route as StorageFilesRouteImport } from './routes/storage/files'
 import { Route as StorageFoldersRouteImport } from './routes/storage/folders'
 import { Route as SystemGeneralRouteImport } from './routes/system/general'
+import { Route as SystemIdentifyRouteImport } from './routes/system/identify'
 import { Route as SystemLibrariesRouteImport } from './routes/system/libraries'
+import { Route as SystemNetworkRouteImport } from './routes/system/network'
 import { Route as TasksStatusRouteImport } from './routes/tasks/status'
 
 const IndexRoute = IndexRouteImport.update({
@@ -26,6 +29,11 @@ const IndexRoute = IndexRouteImport.update({
 const LibraryRoute = LibraryRouteImport.update({
   id: '/library',
   path: '/library',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const OrganizePendingRoute = OrganizePendingRouteImport.update({
+  id: '/organize/pending',
+  path: '/organize/pending',
   getParentRoute: () => rootRouteImport,
 } as any)
 const StorageAccountsRoute = StorageAccountsRouteImport.update({
@@ -48,9 +56,19 @@ const SystemGeneralRoute = SystemGeneralRouteImport.update({
   path: '/system/general',
   getParentRoute: () => rootRouteImport,
 } as any)
+const SystemIdentifyRoute = SystemIdentifyRouteImport.update({
+  id: '/system/identify',
+  path: '/system/identify',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const SystemLibrariesRoute = SystemLibrariesRouteImport.update({
   id: '/system/libraries',
   path: '/system/libraries',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SystemNetworkRoute = SystemNetworkRouteImport.update({
+  id: '/system/network',
+  path: '/system/network',
   getParentRoute: () => rootRouteImport,
 } as any)
 const TasksStatusRoute = TasksStatusRouteImport.update({
@@ -62,32 +80,41 @@ const TasksStatusRoute = TasksStatusRouteImport.update({
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/library': typeof LibraryRoute
+  '/organize/pending': typeof OrganizePendingRoute
   '/storage/accounts': typeof StorageAccountsRoute
   '/storage/files': typeof StorageFilesRoute
   '/storage/folders': typeof StorageFoldersRoute
   '/system/general': typeof SystemGeneralRoute
+  '/system/identify': typeof SystemIdentifyRoute
   '/system/libraries': typeof SystemLibrariesRoute
+  '/system/network': typeof SystemNetworkRoute
   '/tasks/status': typeof TasksStatusRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/library': typeof LibraryRoute
+  '/organize/pending': typeof OrganizePendingRoute
   '/storage/accounts': typeof StorageAccountsRoute
   '/storage/files': typeof StorageFilesRoute
   '/storage/folders': typeof StorageFoldersRoute
   '/system/general': typeof SystemGeneralRoute
+  '/system/identify': typeof SystemIdentifyRoute
   '/system/libraries': typeof SystemLibrariesRoute
+  '/system/network': typeof SystemNetworkRoute
   '/tasks/status': typeof TasksStatusRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/library': typeof LibraryRoute
+  '/organize/pending': typeof OrganizePendingRoute
   '/storage/accounts': typeof StorageAccountsRoute
   '/storage/files': typeof StorageFilesRoute
   '/storage/folders': typeof StorageFoldersRoute
   '/system/general': typeof SystemGeneralRoute
+  '/system/identify': typeof SystemIdentifyRoute
   '/system/libraries': typeof SystemLibrariesRoute
+  '/system/network': typeof SystemNetworkRoute
   '/tasks/status': typeof TasksStatusRoute
 }
 export interface FileRouteTypes {
@@ -95,42 +122,54 @@ export interface FileRouteTypes {
   fullPaths:
     | '/'
     | '/library'
+    | '/organize/pending'
     | '/storage/accounts'
     | '/storage/files'
     | '/storage/folders'
     | '/system/general'
+    | '/system/identify'
     | '/system/libraries'
+    | '/system/network'
     | '/tasks/status'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
     | '/library'
+    | '/organize/pending'
     | '/storage/accounts'
     | '/storage/files'
     | '/storage/folders'
     | '/system/general'
+    | '/system/identify'
     | '/system/libraries'
+    | '/system/network'
     | '/tasks/status'
   id:
     | '__root__'
     | '/'
     | '/library'
+    | '/organize/pending'
     | '/storage/accounts'
     | '/storage/files'
     | '/storage/folders'
     | '/system/general'
+    | '/system/identify'
     | '/system/libraries'
+    | '/system/network'
     | '/tasks/status'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   LibraryRoute: typeof LibraryRoute
+  OrganizePendingRoute: typeof OrganizePendingRoute
   StorageAccountsRoute: typeof StorageAccountsRoute
   StorageFilesRoute: typeof StorageFilesRoute
   StorageFoldersRoute: typeof StorageFoldersRoute
   SystemGeneralRoute: typeof SystemGeneralRoute
+  SystemIdentifyRoute: typeof SystemIdentifyRoute
   SystemLibrariesRoute: typeof SystemLibrariesRoute
+  SystemNetworkRoute: typeof SystemNetworkRoute
   TasksStatusRoute: typeof TasksStatusRoute
 }
 
@@ -148,6 +187,13 @@ declare module '@tanstack/react-router' {
       path: '/library'
       fullPath: '/library'
       preLoaderRoute: typeof LibraryRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/organize/pending': {
+      id: '/organize/pending'
+      path: '/organize/pending'
+      fullPath: '/organize/pending'
+      preLoaderRoute: typeof OrganizePendingRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/storage/accounts': {
@@ -178,11 +224,25 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SystemGeneralRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/system/identify': {
+      id: '/system/identify'
+      path: '/system/identify'
+      fullPath: '/system/identify'
+      preLoaderRoute: typeof SystemIdentifyRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/system/libraries': {
       id: '/system/libraries'
       path: '/system/libraries'
       fullPath: '/system/libraries'
       preLoaderRoute: typeof SystemLibrariesRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/system/network': {
+      id: '/system/network'
+      path: '/system/network'
+      fullPath: '/system/network'
+      preLoaderRoute: typeof SystemNetworkRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/tasks/status': {
@@ -198,11 +258,14 @@ declare module '@tanstack/react-router' {
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   LibraryRoute: LibraryRoute,
+  OrganizePendingRoute: OrganizePendingRoute,
   StorageAccountsRoute: StorageAccountsRoute,
   StorageFilesRoute: StorageFilesRoute,
   StorageFoldersRoute: StorageFoldersRoute,
   SystemGeneralRoute: SystemGeneralRoute,
+  SystemIdentifyRoute: SystemIdentifyRoute,
   SystemLibrariesRoute: SystemLibrariesRoute,
+  SystemNetworkRoute: SystemNetworkRoute,
   TasksStatusRoute: TasksStatusRoute,
 }
 export const routeTree = rootRouteImport

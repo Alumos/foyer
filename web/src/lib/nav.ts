@@ -1,4 +1,5 @@
 import {
+  FolderSearchIcon,
   HardDriveIcon,
   HouseIcon,
   LibraryIcon,
@@ -28,6 +29,11 @@ export const nav: NavItem[] = [
   home,
   library,
   {
+    label: "整理",
+    icon: FolderSearchIcon,
+    children: [{ label: "待处理", to: "/organize/pending" }],
+  },
+  {
     label: "存储",
     icon: HardDriveIcon,
     children: [
@@ -51,6 +57,8 @@ export const nav: NavItem[] = [
     icon: SettingsIcon,
     children: [
       { label: "常规", to: "/system/general" },
+      { label: "识别", to: "/system/identify" },
+      { label: "网络", to: "/system/network" },
       {
         label: "规则",
         children: [{ label: "分类", to: "/system/libraries" }],

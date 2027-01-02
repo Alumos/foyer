@@ -18,7 +18,7 @@ const (
 	recentScans      = 20
 	filePerPage      = 50
 	maxLibraryName   = 50
-	maxMediaJSONBody = 16 << 10
+	maxMediaJSONBody = 256 << 10 // 人工匹配时会带上一整部剧的各集
 )
 
 var (
@@ -159,6 +159,7 @@ func (h *handler) mediaError(w http.ResponseWriter, err error) {
 		{library.ErrFallback, http.StatusUnprocessableEntity, "library_fallback"},
 		{library.ErrBadOrder, http.StatusUnprocessableEntity, "invalid_change"},
 		{library.ErrScanActive, http.StatusConflict, "scan_active"},
+		{library.ErrMoving, http.StatusConflict, "unmatched_moving"},
 		{library.ErrCannotStart, http.StatusConflict, "scan_stale"},
 		{library.ErrNotEnabled, http.StatusConflict, "media_not_enabled"},
 		{drive.ErrPaused, http.StatusServiceUnavailable, "drive_blocked"},
