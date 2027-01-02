@@ -46,10 +46,12 @@ import {
   countTasks,
   foldersQuery,
   mediaError,
+  resumeProbe,
   scanReason,
   scansQuery,
   startScan,
   steps,
+  stoppedProbesQuery,
   tasksQuery,
   taskText,
   type FileTask,
@@ -64,6 +66,7 @@ function Status() {
   const accounts = useQuery(accountsQuery)
   const folders = useQuery(foldersQuery)
   const scans = useQuery(scansQuery)
+  const stopped = useQuery(stoppedProbesQuery)
 
   if (accounts.isError || folders.isError || scans.isError) {
     return <ServiceDown />
@@ -108,6 +111,10 @@ function Status() {
             account={account}
             // 新的在前，第一个就是最近一次。
             scan={scans.data.find(({ accountId }) => accountId === account.id)}
+            stopped={
+              stopped.data?.find(({ accountId }) => accountId === account.id)
+                ?.reason
+            }
           />
         ))}
       </div>
@@ -136,22 +143,40 @@ function scanText(scan?: Scan) {
   }
 }
 
-function ScanCard({ account, scan }: { account: DriveAccount; scan?: Scan }) {
+function ScanCard({
+  account,
+  scan,
+  stopped,
+}: {
+  account: DriveAccount
+  scan?: Scan
+  /** 探测停下的原因。 */
+  stopped?: string
+}) {
   const queryClient = useQueryClient()
   const act = useMutation({
-    mutationFn: (action: "start" | "stop" | "resume") =>
-      action === "start" || !scan
-        ? startScan(account.id)
-        : changeScan(scan.id, action),
+    mutationFn: async (action: "start" | "stop" | "resume") => {
+      if (action === "start") return startScan(account.id)
+      if (action === "resume" && stopped) await resumeProbe(account.id)
+      if (scan && (action === "stop" || scan.resumable)) {
+        await changeScan(scan.id, action)
+      }
+    },
     onSettled: () =>
       Promise.all([
         queryClient.invalidateQueries({ queryKey: scansQuery.queryKey }),
+        queryClient.invalidateQueries({
+          queryKey: stoppedProbesQuery.queryKey,
+        }),
         queryClient.invalidateQueries({ queryKey: ["file-tasks"] }),
       ]),
   })
 
   const busy = scan?.status === "queued" || scan?.status === "running"
-  const failed = scan?.status === "stopped" && scan.reason !== "user"
+  // 扫描正在进行或自己停下时，先说扫描的情况。
+  const probeStopped = !busy && scan?.status !== "stopped" && stopped
+  const failed =
+    probeStopped || (scan?.status === "stopped" && scan.reason !== "user")
   const button = (
     label: string,
     action: "start" | "stop" | "resume",
@@ -177,11 +202,12 @@ function ScanCard({ account, scan }: { account: DriveAccount; scan?: Scan }) {
         <CardDescription
           className={cn("tabular-nums", failed && "text-destructive")}
         >
-          {scanText(scan)}
+          {probeStopped ? scanReason(probeStopped) : scanText(scan)}
         </CardDescription>
         <CardAction className="flex gap-2">
           {(busy || scan?.status === "waiting") && button("停止", "stop")}
-          {scan?.resumable && button("继续", "resume", "default")}
+          {(scan?.resumable || probeStopped) &&
+            button("继续", "resume", "default")}
           {!busy && button("扫描", "start")}
         </CardAction>
       </CardHeader>

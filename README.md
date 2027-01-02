@@ -15,13 +15,13 @@
 
 ## 开发
 
-需要 Go 1.27.5 以上、Node 26 和 make。
+需要 Go 1.27.5 以上、Node 26、make 和 C 编译器（编译 ffprobe 用）。
 
 ```sh
 make dev
 ```
 
-打开 <http://127.0.0.1:5173>。第一次运行会下载依赖和 PostgreSQL，全部放在 `.dev/` 和 `web/node_modules/`；多个工作树共用主目录 `.dev/` 里的缓存，数据库各用各的。改 Go 代码后需要重新运行，前端改动即时生效。
+打开 <http://127.0.0.1:5173>。第一次运行会下载依赖和 PostgreSQL，并从源码编译 ffprobe，全部放在 `.dev/` 和 `web/node_modules/`；多个工作树共用主目录 `.dev/` 里的缓存，数据库各用各的。改 Go 代码后需要重新运行，前端改动即时生效。
 
 | 命令 | 作用 |
 | --- | --- |
@@ -39,6 +39,7 @@ make dev
 | `FOYER_LISTEN_ADDR` | `127.0.0.1:8080`，镜像内为 `0.0.0.0:8080` |
 | `FOYER_LOG_LEVEL` | `info`，可选 `debug`、`warn`、`error` |
 | `FOYER_DRIVE_READONLY` | `false`，设为 `true` 时不把识别失败的文件移到“未识别”，开发时用 |
+| `FOYER_FFPROBE` | 从 `PATH` 里找 `ffprobe`，镜像内已经设好 |
 
 ## 部署
 

@@ -16,6 +16,7 @@ import (
 	"github.com/Alumos/foyer/internal/drive"
 	"github.com/Alumos/foyer/internal/jobs"
 	"github.com/Alumos/foyer/internal/library"
+	"github.com/Alumos/foyer/internal/probe"
 	"github.com/Alumos/foyer/internal/server"
 	"github.com/Alumos/foyer/internal/settings"
 	"github.com/Alumos/foyer/internal/tmdb"
@@ -61,7 +62,12 @@ func Run(ctx context.Context, cfg config.Config, log *slog.Logger, version strin
 	movies := tmdb.New(options.TMDbClient)
 	identify := library.NewIdentifier(pool, drives, movies, options, log)
 	identify.ReadOnly = cfg.DriveReadOnly
-	queue, err := jobs.NewClient(pool, drives, scans, identify, log)
+	prober, err := probe.Find(cfg.FFprobe)
+	if err != nil {
+		return err
+	}
+	inspect := library.NewInspector(pool, drives, prober, log)
+	queue, err := jobs.NewClient(pool, drives, scans, identify, inspect, log)
 	if err != nil {
 		return err
 	}
@@ -75,7 +81,7 @@ func Run(ctx context.Context, cfg config.Config, log *slog.Logger, version strin
 
 	srv := &http.Server{
 		Handler: server.New(server.Options{
-			Pool: pool, Drive: drives, Scans: scans, Identify: identify, Settings: options, TMDb: movies, Log: log, Version: version, ServerID: drive.ServerID(key), Web: web,
+			Pool: pool, Drive: drives, Scans: scans, Identify: identify, Inspect: inspect, Settings: options, TMDb: movies, Log: log, Version: version, ServerID: drive.ServerID(key), Web: web,
 		}),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       2 * time.Minute,

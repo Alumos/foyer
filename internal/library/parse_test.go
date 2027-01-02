@@ -101,6 +101,22 @@ func compareSample(got Parsed, want []string) string {
 	return ""
 }
 
+// 自带连字符的版本词放在结尾时，后半截不能当成发布组。
+func TestReleaseGroup(t *testing.T) {
+	for name, want := range map[string]string{
+		"Movie.2010.1080p.WEB-DL": "", "Movie.2010.1080p.WEB-Rip": "", "Movie.2010.1080p.Blu-Ray": "", "Movie.2010.1080p.BD-Rip": "",
+		"Movie.2010.2160p.BD-Remux": "", "Movie.2010.1080p.HDTV-Rip": "", "Movie.2010.480p.DVD-Rip": "", "Movie.2010.1080p.DTS-HD": "",
+		"Movie.2010.1080p.DTS-HD-MA": "", "Movie.2010.1080p.DTS-X": "", "Movie.2010.1080p.True-HD": "", "Movie.2010.1080p.E-AC-3": "",
+		"Movie.2010.1080p.AC-3": "", "Movie.2010.1080p.x265.10-bit": "", "Movie.2010.1080p.H-265": "", "Movie.2010.1080p.MPEG-2": "",
+		"Movie.2010.1080p.VC-1": "", "Movie.2010.2160p-HDR": "", "Movie.2010.2160p.Dolby-Vision": "", "U.S.Marshals.1998.1080p.WEB-DL": "",
+		"Movie.2010.1080p.WEB-DL-GRP": "GRP", "Movie.2010.1080p.DTS-HDC": "HDC", "Movie.2010.1080p.x264-4K4U": "4K4U", "Spider-Man": "",
+	} {
+		if got := releaseGroup(name); got != want {
+			t.Errorf("%s：%q，应为 %q", name, got, want)
+		}
+	}
+}
+
 func TestNumber(t *testing.T) {
 	for s, want := range map[string]int{"12": 12, "三": 3, "十": 10, "十二": 12, "二十": 20, "三十六": 36, "一百零五": 105, "": -1, "x": -1} {
 		if got := number(s); got != want {

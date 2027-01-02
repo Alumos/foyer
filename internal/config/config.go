@@ -18,6 +18,8 @@ type Config struct {
 	LogLevel slog.Level
 	// DriveReadOnly 为 true 时，识别失败的不移到“未识别”，供开发时保护真实文件。
 	DriveReadOnly bool
+	// FFprobe 是 ffprobe 的位置，为空时从 PATH 里找。
+	FFprobe string
 }
 
 // Load 的 getenv 通常传 os.Getenv。
@@ -26,6 +28,7 @@ func Load(getenv func(string) string) (Config, error) {
 		DatabaseURL: getenv("FOYER_DATABASE_URL"),
 		ListenAddr:  ListenAddr(getenv),
 		DataDir:     getenv("FOYER_DATA_DIR"),
+		FFprobe:     getenv("FOYER_FFPROBE"),
 	}
 
 	var errs []error

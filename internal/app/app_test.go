@@ -76,7 +76,7 @@ func start(t *testing.T, databaseURL string) (base string, stop func()) {
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
 	go func() {
-		done <- Run(ctx, config.Config{DatabaseURL: databaseURL, ListenAddr: addr, DataDir: t.TempDir()},
+		done <- Run(ctx, config.Config{FFprobe: os.Args[0], DatabaseURL: databaseURL, ListenAddr: addr, DataDir: t.TempDir()},
 			slog.New(slog.NewTextHandler(io.Discard, nil)), "test", fstest.MapFS{})
 	}()
 	waitFor(t, http.DefaultClient, "http://"+addr+"/healthz", func(int, map[string]any) bool { return true })

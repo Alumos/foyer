@@ -37,13 +37,14 @@ type Folder struct {
 	Custom    bool   `json:"custom"`
 }
 
-// Drive 是扫描和识别用到的网盘操作，由 *drive.Service 实现。
+// Drive 是扫描、识别和探测用到的网盘操作，由 *drive.Service 实现。
 type Drive interface {
 	List(ctx context.Context, account int64, dir string, offset, limit int) (p115.Page, error)
 	BackgroundList(ctx context.Context, account int64, dir string, offset, limit int) (p115.Page, error)
 	Mkdir(ctx context.Context, account int64, parent, name string) (string, error)
 	BackgroundMkdir(ctx context.Context, account int64, parent, name string) (string, error)
 	BackgroundMove(ctx context.Context, account int64, fileIDs []string, parent string) error
+	BackgroundLinks(ctx context.Context, account int64, pickCodes []string, userAgent string) (map[string]p115.Link, error)
 }
 
 type listFunc func(ctx context.Context, account int64, dir string, offset, limit int) (p115.Page, error)

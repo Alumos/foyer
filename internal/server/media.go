@@ -104,6 +104,13 @@ func (h *handler) registerMedia(api *http.ServeMux) {
 	handle("POST /api/scans/{id}/resume", h.withID(func(r *http.Request, id int64) error {
 		return h.scans.Resume(r.Context(), id)
 	}))
+	handle("GET /api/probes/stopped", func(w http.ResponseWriter, r *http.Request) {
+		stopped, err := h.inspect.Stopped(r.Context())
+		h.mediaResult(w, stopped, err)
+	})
+	handle("POST /api/drive/accounts/{id}/probe/resume", h.withID(func(r *http.Request, id int64) error {
+		return h.inspect.Resume(r.Context(), id)
+	}))
 	handle("GET /api/tasks/files", func(w http.ResponseWriter, r *http.Request) {
 		status := r.URL.Query().Get("status")
 		if !slices.Contains(taskStatuses, status) {

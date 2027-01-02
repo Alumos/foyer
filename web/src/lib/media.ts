@@ -94,6 +94,22 @@ export function changeScan(id: number, action: "stop" | "resume") {
   return api<void>("POST", `/api/scans/${id}/${action}`)
 }
 
+type StoppedProbe = {
+  accountId: number
+  reason: "blocked" | "login_required"
+}
+
+/** 因风控或登录失效停下的探测，每个账号最多一条。 */
+export const stoppedProbesQuery = queryOptions({
+  queryKey: ["stopped-probes"],
+  queryFn: () => api<StoppedProbe[]>("GET", "/api/probes/stopped"),
+  refetchInterval: 15_000,
+})
+
+export function resumeProbe(account: number) {
+  return api<void>("POST", `/api/drive/accounts/${account}/probe/resume`)
+}
+
 // 顺序和后端的步骤一致。
 export const steps = [
   "scan",
@@ -158,10 +174,19 @@ export function countTasks(counts: TaskPage["counts"]) {
   return { all: open + failed + done, open, failed, done }
 }
 
-const identifyReasons: Record<string, string> = {
+const waitReasons: Record<string, string> = {
   tmdb_key: "等待填写 TMDb 密钥",
   tmdb_down: "连不上 TMDb，稍后重试",
   ai_down: "AI 没有响应，稍后重试",
+  blocked: "触发风控，已停止",
+  login_required: "115 账号需要重新登录",
+  network: "读取出错，稍后重试",
+}
+
+const probeFailures: Record<string, string> = {
+  missing: "文件不在了",
+  unreadable: "读不出影片信息",
+  playlists: "原盘播放列表过多",
 }
 
 /** 一个视频现在的情况，用一句话说。 */
@@ -175,8 +200,11 @@ export function taskText({
     return reason === "incomplete" ? "一直没有传完" : "等待传完"
   }
   if (status === "skipped") return "花絮，和正片一起整理"
-  if (step === "identify" && identifyReasons[reason]) {
-    return identifyReasons[reason]
+  if (status === "pending" && waitReasons[reason]) {
+    return waitReasons[reason]
+  }
+  if (step === "probe" && probeFailures[reason]) {
+    return probeFailures[reason]
   }
   const label = stepLabels[step]
   if (status === "failed") return `${label}失败`

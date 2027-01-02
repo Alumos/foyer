@@ -31,6 +31,12 @@ jobs:
           echo "GOPATH=$(go env GOPATH)" >> "$GITHUB_ENV"
           echo "GOCACHE=$(go env GOCACHE)" >> "$GITHUB_ENV"
           echo "npm_config_cache=$(npm config get cache)" >> "$GITHUB_ENV"
+      - uses: actions/cache@v5
+        with:
+          path: .dev/ffprobe/ffprobe
+          key: ffprobe-${{ runner.os }}-${{ hashFiles('tools/ffprobe/build.sh') }}
+      # 取出代码后脚本的时间更新，免得 make 又编译一遍。
+      - run: if [ -f .dev/ffprobe/ffprobe ]; then touch .dev/ffprobe/ffprobe; fi
       - run: make check
       - run: make build
       - run: make test
@@ -52,6 +58,16 @@ jobs:
           tags: foyer:smoke
           cache-from: type=gha,scope=${{ matrix.arch }}
           cache-to: type=gha,scope=${{ matrix.arch }},mode=max
+      # 发布时在 amd64 上编译两个架构，这里先确认 arm64 的 ffprobe 也编得出来。
+      - if: matrix.arch == 'amd64'
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          target: ffprobe
+          platforms: linux/arm64
+          cache-from: type=gha,scope=ffprobe-cross
+          cache-to: type=gha,scope=ffprobe-cross,mode=max
+      - run: docker run --rm --entrypoint /ffprobe foyer:smoke -version
       - name: 启动检查
         env:
           FOYER_IMAGE: foyer:smoke

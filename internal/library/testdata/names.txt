@@ -253,3 +253,19 @@ Vinland Saga S2/[Group] Vinland Saga S2 [05].mkv => Vinland Saga | s2 | e5
 斗罗大陆II绝世唐门.第50集.1080p.mp4 => 斗罗大陆II绝世唐门 | e50
 凡人修仙传 年番 第100集.mp4 => 凡人修仙传 年番 | e100
 凡人修仙传[2160p]/100.mp4 => 凡人修仙传 | e100
+
+## 结尾没有发布组
+Inception.2010.1080p.WEB-DL.mkv => Inception | y2010 | v1080p,WEB-DL
+Inception.2010.1080p.WEB-DL-GRP.mkv => Inception | y2010 | v1080p,WEB-DL,GRP
+Inception.2010.1080p.H264.WEB-Rip.mkv => Inception | y2010 | v1080p,WEBRip,H.264
+Inception.2010.1080p.x264.Blu-Ray.mkv => Inception | y2010 | v1080p,BluRay,H.264
+Inception.2010.1080p.x264.BD-Rip.mkv => Inception | y2010 | v1080p,BluRay,H.264
+Inception.2010.2160p.BD-Remux.mkv => Inception | y2010 | v2160p,Remux
+Inception.2010.1080p.BluRay.DTS-HD.mkv => Inception | y2010 | v1080p,BluRay,DTS-HD
+Inception.2010.1080p.BluRay.DTS-HD-MA.mkv => Inception | y2010 | v1080p,BluRay,DTS-HD
+Inception.2010.1080p.BluRay.DTS-HDC.mkv => Inception | y2010 | v1080p,BluRay,DTS,HDC
+Inception.2010.1080p.BluRay.E-AC-3.mkv => Inception | y2010 | v1080p,BluRay,DDP
+Inception.2010.1080p.BluRay.x265.10-bit.mkv => Inception | y2010 | v1080p,BluRay,H.265
+Inception.2010.2160p.WEB-DL.H-265.mkv => Inception | y2010 | v2160p,WEB-DL,H.265
+Inception.2010.2160p.BluRay-HDR.mkv => Inception | y2010 | v2160p,BluRay,HDR
+Inception.2010.2160p.BluRay.Dolby-Vision.mkv => Inception | y2010 | v2160p,BluRay,DV

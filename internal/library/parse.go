@@ -57,7 +57,7 @@ var (
 	quoted   = regexp.MustCompile(`《([^》]+)》`)
 
 	// 出现就说明片名已经结束。
-	techPattern = regexp.MustCompile(`(?i)\b(?:(?:2160|1440|1080|720|576|540|480)[pi]|[48]K|\d{3,4}x\d{3,4}|Blu[- ]?Ray|BD-?Rip|BR-?Rip|BD-?Remux|BDMV|WEB[- ]?DL|WEB-?Rip|HDTV(?:Rip)?|DVD-?Rip|HD-?Rip|TV-?Rip|REMUX|UHD|[xh][ -]?26[456]|HEVC|AVC|AV1|10-?bits?|8-?bits?|Ma10p|Hi10p?|HDR10|DoVi|Dolby Vision|TrueHD|DTS(?:-?HD)?|E-?AC-?3|AC3|DDP ?\d?|DD\+? ?\d \d|AAC\d?|FLAC\d?|Atmos|\d{2,3}fps|Complete (?:Series|Collection|Seasons?))\b` +
+	techPattern = regexp.MustCompile(`(?i)\b(?:(?:2160|1440|1080|720|576|540|480)[pi]|[48]K|\d{3,4}x\d{3,4}|Blu[- ]?Ray|BD-?Rip|BR-?Rip|BD-?Remux|BDMV|WEB[- ]?DL|WEB-?Rip|HDTV(?:-?Rip)?|DVD-?Rip|HD-?Rip|TV-?Rip|REMUX|UHD|[xh][ -]?26[456]|HEVC|AVC|AV1|10-?bits?|8-?bits?|Ma10p|Hi10p?|HDR10|DoVi|Dolby[ -]Vision|True-?HD|DTS(?:-?HD(?:[ -]?MA)?|-?X)?|E-?AC-?3|AC-?3|MPEG-?[24]|VC-?1|DDP ?\d?|DD\+? ?\d \d|AAC\d?|FLAC\d?|Atmos|\d{2,3}fps|Complete (?:Series|Collection|Seasons?))\b` +
 		`|国语|粤语|国粤|国英|中英|双语|双字|中字|字幕|简体|繁体|简日|繁日|简繁|内封|内嵌|外挂|蓝光|原盘|超清|高清|修复|完结|无水印|[全共] ?\d+ ?[集话話期]|更新?至第? ?\d+ ?[集话話期]|\d+ ?集全`)
 	editionPattern = regexp.MustCompile(`(?i)\b(?:Director'?s Cut|Extended (?:Cut|Edition)|Theatrical (?:Cut|Edition)|Final Cut|Ultimate (?:Cut|Edition)|Unrated|Remastered|Criterion(?: Collection)?)\b|导演剪辑版|加长版|未删减版?|终极版|重制版`)
 	// 单独出现时可能是片名的一部分，只有紧挨在版本信息前面才去掉。区分大小写。
@@ -112,13 +112,13 @@ var versionPatterns = []struct {
 	{regexp.MustCompile(`(?i)\bDVD-?Rip\b|\bDVD\b`), "DVD", func(v *Version) *string { return &v.Source }},
 	{regexp.MustCompile(`\bWEB\b`), "WEB", func(v *Version) *string { return &v.Source }},
 	{regexp.MustCompile(`\bBD\b`), "BluRay", func(v *Version) *string { return &v.Source }},
-	{regexp.MustCompile(`(?i)\bDoVi\b|\bDolby Vision\b|\bDV\b`), "DV", func(v *Version) *string { return &v.HDR }},
+	{regexp.MustCompile(`(?i)\bDoVi\b|\bDolby[ -]Vision\b|\bDV\b`), "DV", func(v *Version) *string { return &v.HDR }},
 	{regexp.MustCompile(`\bHDR(?:10)?\b`), "HDR", func(v *Version) *string { return &v.HDR }},
 	{regexp.MustCompile(`(?i)\b[xh][ -]?265\b|\bHEVC\b`), "H.265", func(v *Version) *string { return &v.Video }},
 	{regexp.MustCompile(`(?i)\b[xh][ -]?264\b|\bAVC\b`), "H.264", func(v *Version) *string { return &v.Video }},
 	{regexp.MustCompile(`\bAV1\b`), "AV1", func(v *Version) *string { return &v.Video }},
 	{regexp.MustCompile(`(?i)\bAtmos\b`), "Atmos", func(v *Version) *string { return &v.Audio }},
-	{regexp.MustCompile(`(?i)\bTrueHD`), "TrueHD", func(v *Version) *string { return &v.Audio }},
+	{regexp.MustCompile(`(?i)\bTrue-?HD`), "TrueHD", func(v *Version) *string { return &v.Audio }},
 	{regexp.MustCompile(`(?i)\bDTS-?HD`), "DTS-HD", func(v *Version) *string { return &v.Audio }},
 	{regexp.MustCompile(`(?i)\bDTS`), "DTS", func(v *Version) *string { return &v.Audio }},
 	{regexp.MustCompile(`(?i)\bDDP|\bE-?AC-?3`), "DDP", func(v *Version) *string { return &v.Audio }},
@@ -234,9 +234,9 @@ func parsePart(s string, folder bool) part {
 			return p
 		}
 	}
-	if m := tailGroup.FindStringSubmatchIndex(s); m != nil && techPattern.MatchString(spaced(s[:m[0]])) && !techPattern.MatchString(s[m[2]:m[3]]) && !extraName.MatchString(s[m[2]:m[3]]) {
-		p.version.Group = s[m[2]:m[3]]
-		s = s[:m[0]]
+	if group := releaseGroup(s); group != "" {
+		p.version.Group = group
+		s = strings.TrimSuffix(s, "-"+group)
 	}
 	title := ""
 	if m := quoted.FindStringSubmatchIndex(s); m != nil {
@@ -306,6 +306,27 @@ func parsePart(s string, folder bool) part {
 		}
 	}
 	return p
+}
+
+// releaseGroup 找结尾“-组名”里的发布组，没有时为空。
+func releaseGroup(s string) string {
+	m := tailGroup.FindStringSubmatchIndex(s)
+	if m == nil {
+		return ""
+	}
+	group := s[m[2]:m[3]]
+	if !techPattern.MatchString(spaced(s[:m[0]])) || techPattern.MatchString(group) || extraName.MatchString(group) ||
+		weakTail.ReplaceAllString(group, "$1") == "" {
+		return ""
+	}
+	// “WEB-DL”“DTS-HD”“Blu-Ray”自带连字符，后半截不是组名。
+	words := strings.NewReplacer(".", " ", "_", " ").Replace(s)
+	for _, word := range techPattern.FindAllStringIndex(words, -1) {
+		if word[0] < m[0] && word[1] > m[0] {
+			return ""
+		}
+	}
+	return group
 }
 
 // bracket 处理整段都是集数、年份或版本信息的括号，返回 false 表示里面可能有片名。

@@ -67,6 +67,17 @@ func (fakeClient) Delete(context.Context, []string) error                    { r
 func (c fakeClient) Link(_ context.Context, pickCode, userAgent string) (p115.Link, error) {
 	return c.link(pickCode, userAgent)
 }
+func (c fakeClient) Links(_ context.Context, pickCodes []string, userAgent string) (map[string]p115.Link, error) {
+	out := map[string]p115.Link{}
+	for _, pick := range pickCodes {
+		link, err := c.link(pick, userAgent)
+		if err != nil {
+			return nil, err
+		}
+		out[pick] = link
+	}
+	return out, nil
+}
 
 func newService(t *testing.T, pool *pgxpool.Pool, key []byte, fake *fake115) *Service {
 	t.Helper()
@@ -391,5 +402,31 @@ func TestBackgroundPace(t *testing.T) {
 	defer cancel()
 	if err := s.wait(ctx, 2); !errors.Is(err, context.DeadlineExceeded) {
 		t.Errorf("取消后 %v", err)
+	}
+}
+
+func TestBackgroundLinks(t *testing.T) {
+	pool := dbtest.Open(t)
+	fail := error(nil)
+	s := newService(t, pool, testKey(1), &fake115{link: func(pickCode, userAgent string) (p115.Link, error) {
+		return p115.Link{URL: pickCode + "/" + userAgent}, fail
+	}})
+	s.pace = time.Millisecond
+	id, err := s.save(t.Context(), p115.Login{UserID: "1", Credentials: p115.Credentials{UID: "u"}}, "tv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	links, err := s.BackgroundLinks(t.Context(), id, []string{"a", "b"}, "Foyer")
+	if err != nil || len(links) != 2 || links["b"].URL != "b/Foyer" {
+		t.Errorf("得到 %v，%v", links, err)
+	}
+	// 触发风控后，账号暂停，后面的请求不再发给 115。
+	fail = p115.ErrBlocked
+	if _, err := s.BackgroundLinks(t.Context(), id, []string{"a"}, "Foyer"); !errors.Is(err, p115.ErrBlocked) {
+		t.Errorf("风控：%v", err)
+	}
+	fail = nil
+	if _, err := s.BackgroundLinks(t.Context(), id, []string{"a"}, "Foyer"); !errors.Is(err, ErrPaused) {
+		t.Errorf("暂停期内：%v", err)
 	}
 }

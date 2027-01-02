@@ -25,6 +25,7 @@ type fakeDrive struct {
 	lists   []string // 后台列过的目录
 	mkdirs  []string
 	moves   []string
+	links   [][]string // 每次换直链的提取码
 	err     error
 	moveErr error
 	onList  func(dir string)
@@ -99,6 +100,23 @@ func (d *fakeDrive) BackgroundMove(_ context.Context, _ int64, ids []string, par
 		d.moves = append(d.moves, id+"→"+parent)
 	}
 	return nil
+}
+
+func (d *fakeDrive) BackgroundLinks(_ context.Context, _ int64, picks []string, userAgent string) (map[string]p115.Link, error) {
+	d.links = append(d.links, picks)
+	if userAgent != probeUserAgent {
+		return nil, errors.New("User-Agent 不一致")
+	}
+	if d.err != nil {
+		return nil, d.err
+	}
+	out := map[string]p115.Link{}
+	for _, f := range d.files {
+		if slices.Contains(picks, f.PickCode) {
+			out[f.PickCode] = p115.Link{URL: "https://cdn.example/" + f.ID}
+		}
+	}
+	return out, nil
 }
 
 type fixture struct {
