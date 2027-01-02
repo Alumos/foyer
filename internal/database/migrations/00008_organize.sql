@@ -8,13 +8,70 @@ UPDATE file_steps SET reason = '' WHERE step = 'probe' AND status = 'pending' AN
 -- 手动指定过分类的，不再自动改。
 ALTER TABLE works ADD COLUMN library_manual boolean NOT NULL DEFAULT false;
 
--- organizing：正在整理；library：已进媒体库，扫描不再核对和清理。
+-- library：已进媒体库，扫描不再核对和清理。plan_at 是整理计划没做成时，下次再试的时间。
 ALTER TABLE pending_groups DROP CONSTRAINT pending_groups_place_check;
 ALTER TABLE pending_groups ADD CONSTRAINT pending_groups_place_check
-    CHECK (place IN ('pending', 'moving', 'splitting', 'unmatched', 'organizing', 'library'));
+    CHECK (place IN ('pending', 'moving', 'splitting', 'unmatched', 'library'));
+ALTER TABLE pending_groups ADD COLUMN plan_at timestamptz;
+
+-- 媒体库里的文件夹，每个账号各一份。work_id 为空的是分类文件夹。
+CREATE TABLE library_dirs (
+    account_id bigint NOT NULL REFERENCES drive_accounts ON DELETE CASCADE,
+    library_id bigint NOT NULL REFERENCES libraries,
+    work_id    bigint REFERENCES works ON DELETE CASCADE,
+    dir_id     text NOT NULL
+);
+CREATE UNIQUE INDEX library_dirs_library_idx ON library_dirs (account_id, library_id) WHERE work_id IS NULL;
+CREATE UNIQUE INDEX library_dirs_work_idx ON library_dirs (account_id, work_id) WHERE work_id IS NOT NULL;
+
+-- 一次整理，也是它的记录。计划先整个存下来再动文件，中断后按文件编号核对，只补没做完的。
+CREATE TABLE organize_runs (
+    id          bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    account_id  bigint NOT NULL REFERENCES drive_accounts ON DELETE CASCADE,
+    -- 待整理里的哪一组，整理完就清空。
+    group_id    bigint REFERENCES pending_groups ON DELETE SET NULL,
+    work_id     bigint NOT NULL REFERENCES works,
+    kind        text NOT NULL CHECK (kind IN ('organize', 'undo')),
+    -- planned：等用户确认；queued：已确认；running：正在改名和移动。
+    status      text NOT NULL CHECK (status IN ('planned', 'queued', 'running', 'done', 'failed')),
+    reason      text NOT NULL DEFAULT '',
+    -- 做计划时那一组的内容摘要，变了就重新做计划。
+    digest      text NOT NULL DEFAULT '',
+    -- 里面的视频，不含花絮。
+    files       bigint[] NOT NULL,
+    plan        jsonb NOT NULL,
+    undo_of     bigint REFERENCES organize_runs ON DELETE CASCADE,
+    undone      boolean NOT NULL DEFAULT false,
+    attempts    integer NOT NULL DEFAULT 0,
+    next_at     timestamptz,
+    created_at  timestamptz NOT NULL DEFAULT now(),
+    finished_at timestamptz
+);
+CREATE INDEX organize_runs_open_idx ON organize_runs (account_id, status) WHERE status IN ('planned', 'queued', 'running');
+CREATE INDEX organize_runs_group_id_idx ON organize_runs (group_id);
+
+-- 外挂字幕属于哪个视频，以及本地的那一份。
+CREATE TABLE subtitles (
+    file_id       bigint PRIMARY KEY REFERENCES drive_files ON DELETE CASCADE,
+    video_id      bigint NOT NULL REFERENCES drive_files ON DELETE CASCADE,
+    -- 语言和用途，例如 zh-CN、en.forced，认不出时为空。
+    tag           text NOT NULL DEFAULT '',
+    original_name text NOT NULL,
+    -- 本地应在的相对路径，为空表示还没进媒体库。
+    path          text NOT NULL DEFAULT '',
+    -- 本地实际在的相对路径，和 path 不同时要下载、移动或删掉。
+    stored        text NOT NULL DEFAULT '',
+    attempts      integer NOT NULL DEFAULT 0,
+    next_at       timestamptz
+);
+CREATE INDEX subtitles_video_id_idx ON subtitles (video_id);
 
 -- +goose Down
-DELETE FROM pending_groups WHERE place IN ('organizing', 'library');
+DROP TABLE subtitles;
+DROP TABLE organize_runs;
+DROP TABLE library_dirs;
+DELETE FROM pending_groups WHERE place = 'library';
+ALTER TABLE pending_groups DROP COLUMN plan_at;
 ALTER TABLE pending_groups DROP CONSTRAINT pending_groups_place_check;
 ALTER TABLE pending_groups ADD CONSTRAINT pending_groups_place_check CHECK (place IN ('pending', 'moving', 'splitting', 'unmatched'));
 ALTER TABLE works DROP COLUMN library_manual;

@@ -38,7 +38,9 @@ func (d *mediaDrive) Mkdir(_ context.Context, _ int64, parent, name string) (str
 func (d *mediaDrive) BackgroundMkdir(ctx context.Context, account int64, parent, name string) (string, error) {
 	return d.Mkdir(ctx, account, parent, name)
 }
-func (d *mediaDrive) BackgroundMove(context.Context, int64, []string, string) error { return nil }
+func (d *mediaDrive) BackgroundMove(context.Context, int64, []string, string) error    { return nil }
+func (d *mediaDrive) BackgroundRename(context.Context, int64, map[string]string) error { return nil }
+func (d *mediaDrive) BackgroundDelete(context.Context, int64, []string) error          { return nil }
 func (d *mediaDrive) BackgroundLinks(context.Context, int64, []string, string) (map[string]p115.Link, error) {
 	return nil, nil
 }

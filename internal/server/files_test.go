@@ -31,6 +31,8 @@ func (c fileClient) note(parts ...string) error {
 func (c fileClient) Mkdir(_ context.Context, parent, name string) (string, error) {
 	return "", c.note("mkdir", parent, name)
 }
+func (c fileClient) RenameMany(context.Context, map[string]string) error { return nil }
+
 func (c fileClient) Rename(_ context.Context, id, name string) error {
 	return c.note("rename", id, name)
 }

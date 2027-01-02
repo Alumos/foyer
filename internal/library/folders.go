@@ -44,6 +44,8 @@ type Drive interface {
 	Mkdir(ctx context.Context, account int64, parent, name string) (string, error)
 	BackgroundMkdir(ctx context.Context, account int64, parent, name string) (string, error)
 	BackgroundMove(ctx context.Context, account int64, fileIDs []string, parent string) error
+	BackgroundRename(ctx context.Context, account int64, names map[string]string) error
+	BackgroundDelete(ctx context.Context, account int64, fileIDs []string) error
 	BackgroundLinks(ctx context.Context, account int64, pickCodes []string, userAgent string) (map[string]p115.Link, error)
 }
 

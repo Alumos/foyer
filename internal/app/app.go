@@ -9,6 +9,8 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/Alumos/foyer/internal/config"
@@ -67,7 +69,22 @@ func Run(ctx context.Context, cfg config.Config, log *slog.Logger, version strin
 		return err
 	}
 	inspect := library.NewInspector(pool, drives, prober, log)
-	queue, err := jobs.NewClient(pool, drives, scans, identify, inspect, log)
+	organize := library.NewOrganizer(pool, drives, log)
+	organize.ReadOnly = cfg.DriveReadOnly
+	mediaDir := filepath.Join(cfg.DataDir, "media")
+	if err := os.MkdirAll(mediaDir, 0o755); err != nil {
+		return fmt.Errorf("新建媒体数据目录: %w", err)
+	}
+	media, err := os.OpenRoot(mediaDir)
+	if err != nil {
+		return fmt.Errorf("打开媒体数据目录: %w", err)
+	}
+	defer media.Close()
+	subtitles := library.NewSubtitles(pool, drives, media, log)
+	if err := subtitles.Check(ctx); err != nil {
+		return err
+	}
+	queue, err := jobs.NewClient(pool, drives, scans, identify, inspect, organize, subtitles, log)
 	if err != nil {
 		return err
 	}

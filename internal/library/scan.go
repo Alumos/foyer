@@ -108,8 +108,8 @@ func ready(ctx context.Context, tx pgx.Tx, account int64) error {
 	err := tx.QueryRow(ctx, `
 		SELECT status = 'login_required', coalesce(blocked_until > now(), false),
 			EXISTS (SELECT FROM media_folders WHERE account_id = $1 AND role = 'pending'),
-			EXISTS (SELECT FROM pending_groups WHERE account_id = $1 AND `+movingGroup+`)
-		FROM drive_accounts WHERE id = $1`, account).Scan(&login, &paused, &enabled, &moving)
+			`+movingFiles+`
+		FROM drive_accounts a WHERE id = $1`, account).Scan(&login, &paused, &enabled, &moving)
 	switch {
 	case err != nil:
 		return fmt.Errorf("查询 115 账号: %w", err)
@@ -246,7 +246,7 @@ func (s *Scanner) Work(ctx context.Context, id int64, run int) (after time.Durat
 	sc := scan{id: id, run: run}
 	err = s.pool.QueryRow(ctx, `
 		UPDATE scans SET status = 'running', next_at = NULL WHERE id = $1 AND run = $2 AND `+activeScan+`
-			AND NOT EXISTS (SELECT FROM pending_groups g WHERE g.account_id = scans.account_id AND `+movingGroup+`)
+			AND NOT EXISTS (SELECT FROM drive_accounts a WHERE a.id = scans.account_id AND `+movingFiles+`)
 		RETURNING account_id, pass`, id, run).Scan(&sc.account, &sc.pass)
 	if errors.Is(err, pgx.ErrNoRows) {
 		// 不是已经停止，就是正在移动文件，等移完再看。

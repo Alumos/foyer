@@ -28,7 +28,12 @@ type fakeDrive struct {
 	links   [][]string // 每次换直链的提取码
 	err     error
 	moveErr error
-	onList  func(dir string)
+
+	renameErr error
+	deleteErr error
+	renames   int
+	trash     []string // 移到回收站的名称
+	onList    func(dir string)
 }
 
 func (d *fakeDrive) put(id, parent, name string) {
@@ -102,6 +107,43 @@ func (d *fakeDrive) BackgroundMove(_ context.Context, _ int64, ids []string, par
 	return nil
 }
 
+func (d *fakeDrive) BackgroundRename(_ context.Context, _ int64, names map[string]string) error {
+	if d.renameErr != nil {
+		return d.renameErr
+	}
+	for id, name := range names {
+		f, ok := d.files[id]
+		if !ok {
+			return p115.ErrNotFound
+		}
+		f.Name = name
+		d.files[id] = f
+		d.renames++
+	}
+	return nil
+}
+
+func (d *fakeDrive) BackgroundDelete(_ context.Context, _ int64, ids []string) error {
+	if d.deleteErr != nil {
+		return d.deleteErr
+	}
+	for _, id := range ids {
+		d.trash = append(d.trash, d.files[id].Name)
+		d.remove(id)
+	}
+	return nil
+}
+
+// remove 连同里面的内容一起拿掉。
+func (d *fakeDrive) remove(id string) {
+	delete(d.files, id)
+	for _, f := range d.files {
+		if f.ParentID == id {
+			d.remove(f.ID)
+		}
+	}
+}
+
 func (d *fakeDrive) BackgroundLinks(_ context.Context, _ int64, picks []string, userAgent string) (map[string]p115.Link, error) {
 	d.links = append(d.links, picks)
 	if userAgent != probeUserAgent {
@@ -131,6 +173,7 @@ type fixture struct {
 
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
+	t.Parallel() // 每个测试各用一个数据库
 	f := &fixture{T: t, pool: dbtest.Open(t), disk: &fakeDrive{files: map[string]p115.File{}}}
 	f.Scanner = NewScanner(f.pool, f.disk, slog.New(slog.DiscardHandler))
 	f.Enqueue = func(_ context.Context, _ pgx.Tx, scan int64, run int, _ time.Time) error {

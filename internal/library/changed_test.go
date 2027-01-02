@@ -31,21 +31,19 @@ func (f *fixture) match(driveID string) (out struct {
 	return out
 }
 
-// enter 把现有的组都记为已进媒体库。
+// enter 把现有的文件都记为已进媒体库。
 func (f *fixture) enter() {
 	f.Helper()
 	f.must(pgx.BeginFunc(f.Context(), f.pool, func(tx pgx.Tx) error {
-		rows, err := tx.Query(f.Context(), `SELECT id FROM pending_groups`)
+		rows, err := tx.Query(f.Context(), `SELECT id FROM drive_files`)
 		if err != nil {
 			return err
 		}
-		groups, err := pgx.CollectRows(rows, pgx.RowTo[int64])
-		for _, g := range groups {
-			if err := enterLibrary(f.Context(), tx, g); err != nil {
-				return err
-			}
+		files, err := pgx.CollectRows(rows, pgx.RowTo[int64])
+		if err != nil {
+			return err
 		}
-		return err
+		return enterLibrary(f.Context(), tx, f.account, "1", "x", files)
 	}))
 }
 
@@ -266,10 +264,11 @@ func TestLibraryRecordsSurviveScan(t *testing.T) {
 	p.inspectAll()
 
 	// 整理到一半时不能扫描。
-	p.exec(`UPDATE pending_groups SET place = 'organizing'`)
+	p.exec(`INSERT INTO organize_runs (account_id, work_id, kind, status, files, plan) SELECT $1, min(id), 'organize', 'running', '{}', '{}' FROM works`, p.account)
 	if err := p.Start(t.Context(), p.account); err != ErrMoving {
 		t.Errorf("整理时扫描：%v", err)
 	}
+	p.exec(`DELETE FROM organize_runs`)
 	p.enter()
 	p.exec(`UPDATE file_steps SET status = 'done' WHERE step = 'organize'`)
 	for _, id := range []string{"11", "12", "20"} {

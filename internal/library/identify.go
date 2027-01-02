@@ -693,17 +693,9 @@ func saveResult(ctx context.Context, tx pgx.Tx, v *video) error {
 
 // saveWork 保存作品并定下分类。已有文件进了媒体库的，和手动指定过分类的，只更新资料，不换分类。
 func saveWork(ctx context.Context, tx pgx.Tx, w tmdb.Work) (id int64, err error) {
-	rows, err := tx.Query(ctx, `SELECT key FROM libraries WHERE NOT enabled`)
+	disabled, err := disabledCategories(ctx, tx)
 	if err != nil {
 		return 0, err
-	}
-	keys, err := pgx.CollectRows(rows, pgx.RowTo[string])
-	if err != nil {
-		return 0, err
-	}
-	disabled := map[string]bool{}
-	for _, key := range keys {
-		disabled[key] = true
 	}
 	category := Classify(traits(w), disabled)
 	err = tx.QueryRow(ctx, `
@@ -711,12 +703,27 @@ func saveWork(ctx context.Context, tx pgx.Tx, w tmdb.Work) (id int64, err error)
 		SELECT $1, $2, $3, $4, nullif($5, 0), $6, $7, $8, $9, $10, id FROM libraries WHERE key = $11
 		ON CONFLICT (kind, tmdb_id) DO UPDATE SET title = EXCLUDED.title, original_title = EXCLUDED.original_title, year = EXCLUDED.year,
 			poster = EXCLUDED.poster, genres = EXCLUDED.genres, type = EXCLUDED.type, language = EXCLUDED.language, countries = EXCLUDED.countries,
-			library_id = CASE WHEN works.library_manual OR EXISTS (
-				SELECT FROM file_matches m JOIN drive_files f ON f.id = m.file_id JOIN pending_groups g ON g.id = f.group_id
-				WHERE m.work_id = works.id AND g.place IN ('organizing', 'library')) THEN works.library_id ELSE EXCLUDED.library_id END
+			library_id = CASE WHEN works.library_manual OR `+workInLibrary+` THEN works.library_id ELSE EXCLUDED.library_id END
 		RETURNING id`, w.Kind, w.ID, w.Title, w.OriginalTitle, w.Year, w.Poster, append([]int{}, w.Genres...), w.Type, w.Language,
 		append([]string{}, w.Countries...), category).Scan(&id)
 	return id, err
+}
+
+// workInLibrary 判断 works 里的一部作品有没有文件进了媒体库。
+const workInLibrary = `EXISTS (SELECT FROM file_matches m JOIN drive_files f ON f.id = m.file_id JOIN pending_groups g ON g.id = f.group_id
+	WHERE m.work_id = works.id AND g.place = 'library')`
+
+func disabledCategories(ctx context.Context, tx pgx.Tx) (map[string]bool, error) {
+	rows, err := tx.Query(ctx, `SELECT key FROM libraries WHERE NOT enabled`)
+	if err != nil {
+		return nil, err
+	}
+	keys, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	disabled := map[string]bool{}
+	for _, key := range keys {
+		disabled[key] = true
+	}
+	return disabled, err
 }
 
 func traits(w tmdb.Work) Traits {

@@ -18,8 +18,9 @@ import (
 // 移动没有完成时，过这么久再试。
 const moveRetry = 5 * time.Minute
 
-// movingGroup 是正在移动的组，这时扫描会把移到一半的文件当成不见了。
-const movingGroup = `place IN ('moving', 'splitting', 'organizing')`
+// movingFiles 判断账号 a.id 是不是正在移动文件，这时扫描会把移到一半的文件当成不见了。
+const movingFiles = `(EXISTS (SELECT FROM pending_groups WHERE account_id = a.id AND place IN ('moving', 'splitting'))
+	OR EXISTS (SELECT FROM organize_runs WHERE account_id = a.id AND status = 'running'))`
 
 // ErrMoving 表示正在移动文件，要等移完再扫描。
 var ErrMoving = errors.New("正在移动文件")
@@ -39,6 +40,7 @@ func (i *Identifier) moveUnmatched(ctx context.Context) error {
 	rows, err := i.pool.Query(ctx, `
 		SELECT g.id, g.account_id, g.drive_id, g.name, g.dir, g.place FROM pending_groups g
 		WHERE NOT EXISTS (SELECT FROM drive_accounts WHERE id = g.account_id AND stopped <> '')
+			AND NOT EXISTS (SELECT FROM organize_runs WHERE account_id = g.account_id AND status = 'running')
 			AND (g.move_at IS NULL OR g.move_at <= now()) AND (g.place IN ('moving', 'splitting') OR g.place = 'pending' AND g.settled_at IS NOT NULL
 			AND EXISTS (SELECT FROM drive_files f JOIN file_steps s ON s.file_id = f.id
 				WHERE f.group_id = g.id AND s.step = 'identify' AND s.status = 'failed')
@@ -189,7 +191,7 @@ func (i *Identifier) claim(ctx context.Context, g *unmatchedGroup, unmatchedDir 
 				failed = append(failed, sub.ID)
 			}
 		}
-		if folder, err = i.folderIn(ctx, g.Account, unmatchedDir, g.Name); err != nil {
+		if folder, err = folderIn(ctx, i.drive, g.Account, unmatchedDir, g.Name); err != nil {
 			return err
 		}
 	}
@@ -229,9 +231,9 @@ func (i *Identifier) claim(ctx context.Context, g *unmatchedGroup, unmatchedDir 
 }
 
 // folderIn 在 parent 里找同名的文件夹，没有就新建。
-func (i *Identifier) folderIn(ctx context.Context, account int64, parent, name string) (string, error) {
+func folderIn(ctx context.Context, d Drive, account int64, parent, name string) (string, error) {
 	find := func() (string, error) {
-		files, err := listAll(ctx, i.drive, account, parent)
+		files, err := listAll(ctx, d, account, parent)
 		if at := slices.IndexFunc(files, func(f p115.File) bool { return f.Dir && f.Name == name }); at >= 0 {
 			return files[at].ID, nil
 		}
@@ -241,10 +243,10 @@ func (i *Identifier) folderIn(ctx context.Context, account int64, parent, name s
 	if err != nil || id != "" {
 		return id, err
 	}
-	id, err = i.drive.BackgroundMkdir(ctx, account, parent, name)
+	id, err = d.BackgroundMkdir(ctx, account, parent, name)
 	if errors.Is(err, p115.ErrExists) || err == nil && id == "" {
 		if id, err = find(); err == nil && id == "" {
-			err = fmt.Errorf("新建“未识别”里的文件夹后没有找到它")
+			err = fmt.Errorf("新建文件夹后没有找到它")
 		}
 	}
 	return id, err
