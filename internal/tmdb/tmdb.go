@@ -44,6 +44,7 @@ type Work struct {
 	Language      string
 	Countries     []string
 	Seasons       []Season
+	Votes         int // 评分人数，用来看出重复建的空条目
 }
 
 type Season struct {
@@ -86,11 +87,12 @@ type item struct {
 	Poster        string `json:"poster_path"`
 	GenreIDs      []int  `json:"genre_ids"`
 	Language      string `json:"original_language"`
+	Votes         int    `json:"vote_count"`
 }
 
 func (i item) work(kind string) Work {
 	return Work{Kind: kind, ID: i.ID, Title: i.Title + i.Name, OriginalTitle: i.OriginalTitle + i.OriginalName,
-		Year: year(i.ReleaseDate + i.FirstAirDate), Poster: strings.TrimPrefix(i.Poster, "/"), Genres: i.GenreIDs, Language: i.Language}
+		Year: year(i.ReleaseDate + i.FirstAirDate), Poster: strings.TrimPrefix(i.Poster, "/"), Genres: i.GenreIDs, Language: i.Language, Votes: i.Votes}
 }
 
 // Search 按名称搜索，年份为 0 时不限。

@@ -213,15 +213,17 @@ func TestIdentify(t *testing.T) {
 	d.put("42", "41", "02.mkv")
 	d.put("43", "40", "预告.mkv")
 	d.put("50", "1", "散放的.mkv")
+	d.put("60", "1", "只有花絮")
+	d.put("61", "60", "花絮.mkv")
 	d.put("51", "1", "散放的.chs.srt")
 	i := f.identified(meta)
 
-	// TMDb 连不上不算失败，也不移动。
+	// TMDb 连不上不算失败，也不移动。只有花絮的不用查，直接移走。
 	meta.err = tmdb.ErrUnavailable
 	f.must(i.Work(t.Context()))
 	f.expect("02.mkv identify pending tmdb_down", "x1y2.mkv identify pending tmdb_down", "乙片.2002.mkv identify pending tmdb_down",
-		"散放的.mkv identify pending tmdb_down", "甲片.2001.mkv identify pending tmdb_down", "认不出.1999.mkv identify pending tmdb_down",
-		"预告.mkv identify pending tmdb_down")
+		"散放的.mkv identify pending tmdb_down", "甲片.2001.mkv identify pending tmdb_down", "花絮.mkv identify failed extra",
+		"认不出.1999.mkv identify pending tmdb_down", "预告.mkv identify pending tmdb_down")
 	meta.err = nil
 	searches := len(meta.searches)
 	f.must(i.Work(t.Context()))
@@ -229,14 +231,18 @@ func TestIdentify(t *testing.T) {
 		t.Error("没到时间就重试了")
 	}
 
+	if !slices.Equal(d.moves, []string{"60→9002"}) {
+		t.Fatalf("移动了 %q", d.moves)
+	}
+
 	// 只读时识别但不移动。
 	f.must(i.Retry(t.Context()))
 	i.ReadOnly = true
 	f.must(i.Work(t.Context()))
 	want := []string{"02.mkv probe pending", "x1y2.mkv identify failed not_found", "乙片.2002.mkv probe pending", "散放的.mkv identify failed not_found",
-		"甲片.2001.mkv probe pending", "认不出.1999.mkv identify failed not_found", "预告.mkv identify skipped"}
+		"甲片.2001.mkv probe pending", "花絮.mkv identify failed extra", "认不出.1999.mkv identify failed not_found", "预告.mkv identify skipped"}
 	f.expect(want...)
-	if len(d.moves) != 0 {
+	if len(d.moves) != 1 {
 		t.Fatalf("只读时移动了 %q", d.moves)
 	}
 
@@ -261,7 +267,7 @@ func TestIdentify(t *testing.T) {
 		}
 	}
 	for id, parent := range map[string]string{"10": unmatched, "11": "10", "20": "1", "21": "20", "22": "20", "23": split, "24": split,
-		"30": "1", "40": "1", "43": "40", "50": unmatched, "51": unmatched} {
+		"30": "1", "40": "1", "43": "40", "50": unmatched, "51": unmatched, "60": unmatched} {
 		if got := d.files[id].ParentID; got != parent {
 			t.Errorf("%s 在 %s，应在 %s", d.files[id].Name, got, parent)
 		}
@@ -277,7 +283,7 @@ func TestIdentify(t *testing.T) {
 	f.expect(want...)
 	pending, err := i.Pending(t.Context())
 	f.must(err)
-	if len(pending) != 3 {
+	if len(pending) != 4 {
 		t.Fatalf("待处理 %+v", pending)
 	}
 
@@ -310,7 +316,7 @@ func TestIdentify(t *testing.T) {
 	f.rescan()
 	f.must(i.Work(t.Context()))
 	f.expect("02.mkv probe pending", "x1y2.mkv probe pending", "乙片.2002.mkv probe pending", "散放的.mkv identify failed low_score",
-		"甲片.2001.mkv probe pending", "甲片.2001.v2.mkv probe pending", "预告.mkv identify skipped")
+		"甲片.2001.mkv probe pending", "甲片.2001.v2.mkv probe pending", "花絮.mkv identify failed extra", "预告.mkv identify skipped")
 }
 
 func TestSubtitleOwner(t *testing.T) {

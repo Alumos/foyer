@@ -202,6 +202,7 @@ type part struct {
 	tmdb                int
 	version             Version
 	numbered            bool // 括号里另有集数
+	dated               int  // 括号里的年份
 	movie               *Guess
 }
 
@@ -261,6 +262,12 @@ func parsePart(s string, folder bool) part {
 	p.numbered = slices.ContainsFunc(segments, func(seg segment) bool {
 		return seg.bracket != 0 && len(seg.text) < 4 && bareEpisode.MatchString(seg.text)
 	})
+	// 括号里另有年份时，片名里的四位数字就不是年份，例如“请回答1988 (2015)”。
+	for _, seg := range segments {
+		if n, err := strconv.Atoi(strings.TrimSpace(seg.text)); err == nil && seg.bracket != 0 && plausibleYear(n) {
+			p.dated = n
+		}
+	}
 	var pieces []string
 	ended := false
 	for _, seg := range segments {
@@ -393,7 +400,7 @@ func (p *part) scan(text string, folder, release, titled bool) (piece string, cu
 	if p.date == "" {
 		for _, m := range slices.Backward(yearOnly.FindAllStringIndex(text[:tech], -1)) {
 			year := number(text[m[0]:m[1]])
-			if !plausibleYear(year) || m[0] == 0 && !titled {
+			if !plausibleYear(year) || m[0] == 0 && !titled || p.dated != 0 && p.dated != year {
 				continue
 			}
 			p.year = year

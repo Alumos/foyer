@@ -174,7 +174,7 @@ export function taskText({
   if (step === "scan") {
     return reason === "incomplete" ? "一直没有传完" : "等待传完"
   }
-  if (status === "skipped") return "不是正片，已跳过"
+  if (status === "skipped") return "花絮，和正片一起整理"
   if (step === "identify" && identifyReasons[reason]) {
     return identifyReasons[reason]
   }

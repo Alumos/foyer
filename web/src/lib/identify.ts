@@ -124,6 +124,8 @@ export function pendingReason({
       return "有多部同名作品"
     case "episode":
       return "季集对不上"
+    case "extra":
+      return "只有花絮，没有正片"
   }
   return `可信度 ${score}`
 }

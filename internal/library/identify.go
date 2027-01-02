@@ -22,6 +22,7 @@ const (
 	reasonAmbiguous = "ambiguous"
 	reasonEpisode   = "episode"
 	reasonLowScore  = "low_score"
+	reasonExtra     = "extra" // 整组都是花絮，没有正片
 	reasonTMDbKey   = "tmdb_key"
 	reasonTMDbDown  = "tmdb_down"
 	reasonAIDown    = "ai_down"
@@ -110,6 +111,31 @@ func (i *Identifier) Work(ctx context.Context) error {
 	return i.moveUnmatched(ctx)
 }
 
+// Preview 是只认一个名称的结果。
+type Preview struct {
+	Status, Reason string
+	Score          int
+	Best           *tmdb.Work
+	Candidates     []tmdb.Work // 没有采用时，按得分排列
+	Category       string
+}
+
+// Preview 只认一个名称，不写数据库，供核对规则的工具使用。
+func (i *Identifier) Preview(ctx context.Context, folders []string, name string) (Preview, error) {
+	v := &video{name: name, path: strings.Join(append(slices.Clone(folders), name), "/"), parsed: Parse(folders, name)}
+	if err := i.resolve(ctx, []*video{v}); err != nil {
+		return Preview{}, err
+	}
+	p := Preview{Status: v.status, Reason: v.reason, Score: v.score, Best: v.work}
+	for _, c := range v.candidates {
+		p.Candidates = append(p.Candidates, c.work)
+	}
+	if v.work != nil {
+		p.Category = Classify(traits(*v.work), nil)
+	}
+	return p, nil
+}
+
 // Retry 让等待重试的立即再试，改了设置后调用。
 func (i *Identifier) Retry(ctx context.Context) error {
 	if _, err := i.pool.Exec(ctx, `
@@ -126,6 +152,9 @@ func (i *Identifier) identify(ctx context.Context, group int64) (stop bool, err 
 		return false, err
 	}
 	err = i.resolve(ctx, videos)
+	if err == nil {
+		err = i.strandedExtras(ctx, group, videos)
+	}
 	switch {
 	case err == nil:
 		return false, i.save(ctx, videos)
@@ -143,6 +172,25 @@ func (i *Identifier) identify(ctx context.Context, group int64) (stop bool, err 
 		return false, i.postpone(ctx, group, reasonAIDown)
 	}
 	return false, err
+}
+
+// strandedExtras 处理没有正片的花絮。有正片时花絮跟着正片整理；没有正片就没有归宿，不能一直留在待整理里，算作失败。
+func (i *Identifier) strandedExtras(ctx context.Context, group int64, videos []*video) error {
+	if slices.ContainsFunc(videos, func(v *video) bool { return v.status != "skipped" }) {
+		return nil
+	}
+	var features bool
+	if err := i.pool.QueryRow(ctx, `
+		SELECT EXISTS (SELECT FROM drive_files f JOIN file_steps s ON s.file_id = f.id
+			WHERE f.group_id = $1 AND s.step = 'identify' AND s.status IN ('done', 'failed'))`, group).Scan(&features); err != nil {
+		return fmt.Errorf("查询正片: %w", err)
+	}
+	if !features {
+		for _, v := range videos {
+			v.status, v.reason = "failed", reasonExtra
+		}
+	}
+	return nil
 }
 
 // postpone 把等待中的识别往后推，越试越慢。group 为 0 时是全部。
@@ -338,6 +386,15 @@ func (i *Identifier) try(ctx context.Context, l *lookup, guesses []Guess, source
 		if len(ranked) == 0 {
 			continue
 		}
+		if ranked[0].title == 0 {
+			// 名称都不像，只留给人工匹配挑选。
+			for _, v := range l.videos {
+				if len(v.candidates) == 0 {
+					v.candidates = ranked
+				}
+			}
+			continue
+		}
 		adopted := false
 		for _, v := range l.videos {
 			if v.status == "done" {
@@ -409,6 +466,11 @@ func (i *Identifier) search(ctx context.Context, kind string, guess Guess, yearG
 		works = append(works, w)
 	}
 	ranked, rivals := rank(guess, works, yearGuessed)
+	if len(ranked) == 0 {
+		for _, w := range works {
+			ranked = append(ranked, scored{work: w})
+		}
+	}
 	return ranked, rivals, nil
 }
 

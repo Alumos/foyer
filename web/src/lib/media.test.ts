@@ -12,7 +12,7 @@ const cases: [Pick<FileTask, "step" | "status" | "reason">, string][] = [
     { step: "identify", status: "pending", reason: "tmdb_down" },
     "连不上 TMDb，稍后重试",
   ],
-  [{ step: "identify", status: "skipped", reason: "" }, "不是正片，已跳过"],
+  [{ step: "identify", status: "skipped", reason: "" }, "花絮，和正片一起整理"],
   [{ step: "probe", status: "running", reason: "" }, "正在探测"],
   [{ step: "organize", status: "failed", reason: "x" }, "整理失败"],
   [{ step: "ingest", status: "done", reason: "" }, "已入库"],
