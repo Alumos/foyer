@@ -192,7 +192,8 @@ React 19、Vite、TanStack Router 和 Query，shadcn/ui 用 Base UI 版本。按
 ## 8. 构建与发布
 
 - PR：格式、vet、测试、前端检查与构建，两个架构各构建一次镜像并启动检查。
-- ffprobe 由 `tools/ffprobe/build.sh` 从 FFmpeg 官网的源码编译，开发环境和镜像用同一份。镜像里的用 zig 编成静态程序，因为运行镜像没有动态库。
+- ffprobe 由 `tools/ffprobe/build.sh` 从 FFmpeg 官网的源码编译，开发环境和镜像用同一份脚本。镜像里的用 zig 编成静态程序，因为运行镜像没有动态库。
+- 镜像用的 ffprobe 单独发布为 `foyer-ffprobe`，含两个架构，Foyer 镜像和 CI 直接复制，不再编译。升级 FFmpeg 或改编译参数后，把 `Dockerfile` 里的标签换成 `tools/ffprobe/tag.sh` 打印的新标签，CI 会编译并上传一次；忘了换会报错。
 - 合并到 `main`：发布 `edge`。
 - 标签 `vX.Y.Z`：发布 `X.Y.Z` 和 `latest`，生成 Release。
 - 镜像发布到 GHCR。
