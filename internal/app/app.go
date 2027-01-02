@@ -17,6 +17,8 @@ import (
 	"github.com/Alumos/foyer/internal/jobs"
 	"github.com/Alumos/foyer/internal/library"
 	"github.com/Alumos/foyer/internal/server"
+	"github.com/Alumos/foyer/internal/settings"
+	"github.com/Alumos/foyer/internal/tmdb"
 )
 
 const (
@@ -52,7 +54,14 @@ func Run(ctx context.Context, cfg config.Config, log *slog.Logger, version strin
 	defer listener.Close()
 
 	scans := library.NewScanner(pool, drives, log)
-	queue, err := jobs.NewClient(pool, drives, scans, log)
+	options, err := settings.New(pool, key, log)
+	if err != nil {
+		return err
+	}
+	movies := tmdb.New(options.TMDbClient)
+	identify := library.NewIdentifier(pool, drives, movies, options, log)
+	identify.ReadOnly = cfg.DriveReadOnly
+	queue, err := jobs.NewClient(pool, drives, scans, identify, log)
 	if err != nil {
 		return err
 	}
@@ -66,7 +75,7 @@ func Run(ctx context.Context, cfg config.Config, log *slog.Logger, version strin
 
 	srv := &http.Server{
 		Handler: server.New(server.Options{
-			Pool: pool, Drive: drives, Scans: scans, Log: log, Version: version, ServerID: drive.ServerID(key), Web: web,
+			Pool: pool, Drive: drives, Scans: scans, Identify: identify, Settings: options, TMDb: movies, Log: log, Version: version, ServerID: drive.ServerID(key), Web: web,
 		}),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       2 * time.Minute,

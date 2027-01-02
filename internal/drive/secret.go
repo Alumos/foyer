@@ -61,7 +61,8 @@ func ServerID(key []byte) string {
 	return hex.EncodeToString(mac.Sum(nil)[:16])
 }
 
-func newAEAD(key []byte) (cipher.AEAD, error) {
+// NewAEAD 用来加密存进数据库的凭据和密钥。
+func NewAEAD(key []byte) (cipher.AEAD, error) {
 	block, err := aes.NewCipher(key)
 	if err != nil {
 		return nil, err

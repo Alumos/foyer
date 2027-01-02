@@ -87,7 +87,7 @@ type Service struct {
 
 // New 的 dial 为 nil 时连接真实的 115。
 func New(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger, key []byte, dial func(p115.Credentials) Client) (*Service, error) {
-	aead, err := newAEAD(key)
+	aead, err := NewAEAD(key)
 	if err != nil {
 		return nil, fmt.Errorf("密钥无效: %w", err)
 	}
@@ -314,31 +314,47 @@ func (s *Service) list(ctx context.Context, id int64, dir string, offset, limit 
 
 // Mkdir 返回新目录的 ID。
 func (s *Service) Mkdir(ctx context.Context, id int64, parent, name string) (dir string, err error) {
-	err = s.change(ctx, id, func(c Client) (err error) { dir, err = c.Mkdir(ctx, parent, name); return err })
+	err = s.change(ctx, id, false, func(c Client) (err error) { dir, err = c.Mkdir(ctx, parent, name); return err })
 	return dir, err
 }
 
 func (s *Service) Rename(ctx context.Context, id int64, fileID, name string) error {
-	return s.change(ctx, id, func(c Client) error { return c.Rename(ctx, fileID, name) })
+	return s.change(ctx, id, false, func(c Client) error { return c.Rename(ctx, fileID, name) })
 }
 
 func (s *Service) Move(ctx context.Context, id int64, fileIDs []string, parent string) error {
-	return s.change(ctx, id, func(c Client) error { return c.Move(ctx, fileIDs, parent) })
+	return s.change(ctx, id, false, func(c Client) error { return c.Move(ctx, fileIDs, parent) })
 }
 
 // Delete 把文件移到 115 回收站。
 func (s *Service) Delete(ctx context.Context, id int64, fileIDs []string) error {
-	return s.change(ctx, id, func(c Client) error { return c.Delete(ctx, fileIDs) })
+	return s.change(ctx, id, false, func(c Client) error { return c.Delete(ctx, fileIDs) })
 }
 
-func (s *Service) change(ctx context.Context, id int64, do func(Client) error) error {
+// BackgroundMkdir 和 BackgroundMove 供后台任务使用：按账号限速，风控暂停期内返回 ErrPaused。
+func (s *Service) BackgroundMkdir(ctx context.Context, id int64, parent, name string) (dir string, err error) {
+	if err := s.wait(ctx, id); err != nil {
+		return "", err
+	}
+	err = s.change(ctx, id, true, func(c Client) (err error) { dir, err = c.Mkdir(ctx, parent, name); return err })
+	return dir, err
+}
+
+func (s *Service) BackgroundMove(ctx context.Context, id int64, fileIDs []string, parent string) error {
+	if err := s.wait(ctx, id); err != nil {
+		return err
+	}
+	return s.change(ctx, id, true, func(c Client) error { return c.Move(ctx, fileIDs, parent) })
+}
+
+func (s *Service) change(ctx context.Context, id int64, background bool, do func(Client) error) error {
 	select {
 	case s.changing <- struct{}{}:
 		defer func() { <-s.changing }()
 	case <-ctx.Done():
 		return ctx.Err()
 	}
-	se, err := s.connect(ctx, id, false)
+	se, err := s.connect(ctx, id, background)
 	if err != nil {
 		return err
 	}

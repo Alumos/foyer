@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/riverdriver/riverpgxv5"
+	"github.com/riverqueue/river/rivertype"
 
 	"github.com/Alumos/foyer/internal/drive"
 	"github.com/Alumos/foyer/internal/library"
@@ -19,6 +20,8 @@ import (
 const (
 	heartbeatInterval = time.Minute
 	scanQueue         = "scan"
+	identifyInterval  = 15 * time.Second
+	identifyQueue     = "identify"
 )
 
 // heartbeatArgs 每分钟走一遍“入队、取出、写库”，用来判断任务队列是否真的在工作。
@@ -87,6 +90,29 @@ func (w *scanWorker) Work(ctx context.Context, job *river.Job[scanArgs]) error {
 	return err
 }
 
+// identifyArgs 定时识别传完的文件。进度和重试都记在 file_steps，没有要做的就立即结束。
+type identifyArgs struct{}
+
+func (identifyArgs) Kind() string { return "library.identify" }
+
+// InsertOpts 同一时间只排一个，上一次还没做完时不再堆积。
+func (identifyArgs) InsertOpts() river.InsertOpts {
+	return river.InsertOpts{Queue: identifyQueue, MaxAttempts: 1, UniqueOpts: river.UniqueOpts{ByArgs: true, ByState: []rivertype.JobState{
+		rivertype.JobStateAvailable, rivertype.JobStatePending, rivertype.JobStateRunning, rivertype.JobStateRetryable, rivertype.JobStateScheduled,
+	}}}
+}
+
+type identifyWorker struct {
+	river.WorkerDefaults[identifyArgs]
+	identify *library.Identifier
+}
+
+func (w *identifyWorker) Timeout(*river.Job[identifyArgs]) time.Duration { return 10 * time.Minute }
+
+func (w *identifyWorker) Work(ctx context.Context, _ *river.Job[identifyArgs]) error {
+	return w.identify.Work(ctx)
+}
+
 // QueueHealthy 报告最近三个心跳周期内是否有任务跑完。
 func QueueHealthy(ctx context.Context, pool *pgxpool.Pool) (bool, error) {
 	var ok bool
@@ -98,7 +124,7 @@ func QueueHealthy(ctx context.Context, pool *pgxpool.Pool) (bool, error) {
 }
 
 // NewClient 创建任务客户端，并让 scans 能安排自己的任务。
-func NewClient(pool *pgxpool.Pool, drives *drive.Service, scans *library.Scanner, log *slog.Logger) (*river.Client[pgx.Tx], error) {
+func NewClient(pool *pgxpool.Pool, drives *drive.Service, scans *library.Scanner, identify *library.Identifier, log *slog.Logger) (*river.Client[pgx.Tx], error) {
 	workers := river.NewWorkers()
 	if err := river.AddWorkerSafely(workers, &heartbeatWorker{pool: pool}); err != nil {
 		return nil, fmt.Errorf("注册任务: %w", err)
@@ -109,9 +135,12 @@ func NewClient(pool *pgxpool.Pool, drives *drive.Service, scans *library.Scanner
 	if err := river.AddWorkerSafely(workers, &scanWorker{scans: scans}); err != nil {
 		return nil, fmt.Errorf("注册任务: %w", err)
 	}
+	if err := river.AddWorkerSafely(workers, &identifyWorker{identify: identify}); err != nil {
+		return nil, fmt.Errorf("注册任务: %w", err)
+	}
 	client, err := river.NewClient(riverpgxv5.New(pool), &river.Config{
 		Logger:  log,
-		Queues:  map[string]river.QueueConfig{river.QueueDefault: {MaxWorkers: 4}, scanQueue: {MaxWorkers: 4}},
+		Queues:  map[string]river.QueueConfig{river.QueueDefault: {MaxWorkers: 4}, scanQueue: {MaxWorkers: 4}, identifyQueue: {MaxWorkers: 1}},
 		Workers: workers,
 		PeriodicJobs: []*river.PeriodicJob{
 			river.NewPeriodicJob(
@@ -123,6 +152,11 @@ func NewClient(pool *pgxpool.Pool, drives *drive.Service, scans *library.Scanner
 				river.PeriodicInterval(drive.CheckInterval),
 				func() (river.JobArgs, *river.InsertOpts) { return driveCheckArgs{}, nil },
 				&river.PeriodicJobOpts{ID: "drive.check", RunOnStart: true},
+			),
+			river.NewPeriodicJob(
+				river.PeriodicInterval(identifyInterval),
+				func() (river.JobArgs, *river.InsertOpts) { return identifyArgs{}, nil },
+				&river.PeriodicJobOpts{ID: "library.identify", RunOnStart: true},
 			),
 		},
 	})

@@ -35,6 +35,11 @@ func (d *mediaDrive) Mkdir(_ context.Context, _ int64, parent, name string) (str
 	return id, nil
 }
 
+func (d *mediaDrive) BackgroundMkdir(ctx context.Context, account int64, parent, name string) (string, error) {
+	return d.Mkdir(ctx, account, parent, name)
+}
+func (d *mediaDrive) BackgroundMove(context.Context, int64, []string, string) error { return nil }
+
 func TestMedia(t *testing.T) {
 	pool, log := dbtest.Open(t), slog.New(slog.DiscardHandler)
 	drives, err := drive.New(t.Context(), pool, log, make([]byte, 32), nil)

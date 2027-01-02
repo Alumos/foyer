@@ -152,6 +152,9 @@ func Parse(folders []string, name string) Parsed {
 		out.Guesses = append(out.Guesses, Guess{file.titles, file.year})
 	}
 	for _, d := range dirs {
+		if out.AsMovie != nil && out.AsMovie.Year == 0 {
+			out.AsMovie.Year = d.year
+		}
 		if out.TMDbID == 0 {
 			out.TMDbID = d.tmdb
 		}
