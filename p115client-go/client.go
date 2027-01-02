@@ -75,12 +75,19 @@ type request struct {
 	query     url.Values
 	form      url.Values // 不为空时用 POST
 	userAgent *string    // 为空时用浏览器的
+
+	body        io.Reader // 不为空时用 POST，代替 form
+	contentType string
+	anonymous   bool // 不带凭据，用于 115 以外的地址
 }
 
 func (c *Client) send(ctx context.Context, r request) ([]byte, error) {
 	method, body := http.MethodGet, io.Reader(nil)
 	if r.form != nil {
 		method, body = http.MethodPost, strings.NewReader(r.form.Encode())
+		r.contentType = "application/x-www-form-urlencoded"
+	} else if r.body != nil {
+		method, body = http.MethodPost, r.body
 	}
 	target := r.url
 	if r.query != nil {
@@ -90,15 +97,15 @@ func (c *Client) send(ctx context.Context, r request) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if r.form != nil {
-		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	if r.contentType != "" {
+		req.Header.Set("Content-Type", r.contentType)
 	}
 	// 设为空字符串时 Go 不发送这个头，正好对应播放器没有 User-Agent 的情况。
 	req.Header.Set("User-Agent", defaultUserAgent)
 	if r.userAgent != nil {
 		req.Header.Set("User-Agent", *r.userAgent)
 	}
-	if c.cred != (Credentials{}) {
+	if !r.anonymous && c.cred != (Credentials{}) {
 		req.Header.Set("Cookie", c.cred.cookie())
 	}
 	res, err := c.http.Do(req)
@@ -127,6 +134,10 @@ func (c *Client) call(ctx context.Context, r request, out any) error {
 	if err != nil {
 		return err
 	}
+	return decode(r.op, data, out)
+}
+
+func decode(op string, data []byte, out any) error {
 	var head struct {
 		State   flag   `json:"state"`
 		Errno   number `json:"errno"`
@@ -137,7 +148,7 @@ func (c *Client) call(ctx context.Context, r request, out any) error {
 		Message any    `json:"message"`
 	}
 	if err := json.Unmarshal(data, &head); err != nil {
-		return newError(r.op, http.StatusOK, 0, "返回的内容无法识别")
+		return newError(op, http.StatusOK, 0, "返回的内容无法识别")
 	}
 	if !head.State {
 		code, message := 0, ""
@@ -151,10 +162,10 @@ func (c *Client) call(ctx context.Context, r request, out any) error {
 				message = s
 			}
 		}
-		return newError(r.op, http.StatusOK, code, message)
+		return newError(op, http.StatusOK, code, message)
 	}
 	if err := json.Unmarshal(data, out); err != nil {
-		return fmt.Errorf("115 %s: 解析响应: %w", r.op, err)
+		return fmt.Errorf("115 %s: 解析响应: %w", op, err)
 	}
 	return nil
 }

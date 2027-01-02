@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"io"
 	"log/slog"
 	"net/http"
 	"slices"
@@ -108,4 +109,8 @@ func TestDriveFiles(t *testing.T) {
 	if want := []string{"mkdir 0 新目录", "rename 7 b.mkv", "move 7,8 0", "delete 7"}; !slices.Equal(changes, want) {
 		t.Errorf("改动 %q，应为 %q", changes, want)
 	}
+}
+
+func (fileClient) Upload(context.Context, string, string, io.Reader) (p115.File, error) {
+	return p115.File{}, nil
 }

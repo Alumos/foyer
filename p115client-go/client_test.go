@@ -283,6 +283,44 @@ func TestManage(t *testing.T) {
 	}
 }
 
+func TestUpload(t *testing.T) {
+	ticket := `{"host":"http://x.oss-cn-shenzhen.aliyuncs.com","object":"o1","policy":"p1","accessid":"a1","callback":"c1","signature":"s1"}`
+	c := New(roundTrip(func(r *http.Request) (*http.Response, error) {
+		answer := ticket
+		if r.URL.Host == "uplb.115.com" {
+			if r.FormValue("filename") != "测试.srt" || r.FormValue("target") != "U_1_99" || r.Header.Get("Cookie") == "" {
+				t.Errorf("申请上传 %v", r.Form)
+			}
+		} else {
+			if r.URL.String() != "https://x.oss-cn-shenzhen.aliyuncs.com/" || r.Header.Get("Cookie") != "" {
+				t.Errorf("凭据发给了 %s", r.URL.Host)
+			}
+			file, _, err := r.FormFile("file")
+			if err != nil {
+				t.Fatal(err)
+			}
+			data, _ := io.ReadAll(file)
+			if string(data) != "内容" || r.FormValue("key") != "o1" || r.FormValue("signature") != "s1" {
+				t.Errorf("上传了 %q %v", data, r.Form)
+			}
+			answer = `{"state":true,"data":{"file_id":"7","cid":"99","file_name":"测试.srt","file_size":"6","sha1":"AB","pick_code":"p"}}`
+		}
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(answer))}, nil
+	}), testCred)
+	got, err := c.Upload(t.Context(), "99", "测试.srt", strings.NewReader("内容"))
+	if want := (File{ID: "7", ParentID: "99", Name: "测试.srt", Size: 6, SHA1: "AB", PickCode: "p", Complete: true}); err != nil || got != want {
+		t.Errorf("得到 %+v，%v", got, err)
+	}
+	ticket = `{"host":"http://evil.example","object":"o1"}`
+	if _, err := c.Upload(t.Context(), "99", "测试.srt", strings.NewReader("内容")); err == nil {
+		t.Error("不认识的存储地址应该报错")
+	}
+	ticket = `{"state":false,"errno":99}`
+	if _, err := c.Upload(t.Context(), "99", "测试.srt", strings.NewReader("内容")); !errors.Is(err, ErrLoginRequired) {
+		t.Errorf("登录失效：%v", err)
+	}
+}
+
 func TestLogin(t *testing.T) {
 	c := fake(func(w http.ResponseWriter, r *http.Request) {
 		switch {

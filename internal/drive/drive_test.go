@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -430,4 +431,8 @@ func TestBackgroundLinks(t *testing.T) {
 	if _, err := s.BackgroundLinks(t.Context(), id, []string{"a"}, "Foyer"); !errors.Is(err, ErrPaused) {
 		t.Errorf("暂停期内：%v", err)
 	}
+}
+
+func (fakeClient) Upload(context.Context, string, string, io.Reader) (p115.File, error) {
+	return p115.File{}, nil
 }
