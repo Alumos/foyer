@@ -186,19 +186,20 @@ function PlanRow({
       <Collapsible
         open={open}
         onOpenChange={setOpen}
-        className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3.5 py-3.5 md:gap-x-5 md:py-5"
+        className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3.5 py-3.5 md:grid-rows-[auto_1fr] md:gap-x-5 md:py-5"
       >
-        {/* 点海报就能选，没选的变淡。 */}
+        {/* 点海报就能选，没选的变淡。宽屏上海报和右侧等高，展开后恢复原来的比例。 */}
         <label
           className={cn(
-            "relative self-start md:row-span-2",
+            "relative self-start md:row-span-2 md:min-h-48 md:w-32",
+            !open && "md:self-stretch",
             waiting && "cursor-pointer"
           )}
         >
           <Poster
             name={plan.work.poster}
             className={cn(
-              "w-16 rounded-lg transition-opacity md:w-28",
+              "w-16 rounded-lg transition-opacity md:absolute md:inset-0 md:aspect-auto md:size-full",
               waiting && !picked && "opacity-40"
             )}
           />
@@ -212,7 +213,8 @@ function PlanRow({
           )}
         </label>
         <div className="flex min-w-0 flex-col justify-between gap-2.5 md:justify-start md:gap-3">
-          <div>
+          {/* 抵消行高，让字的上沿对齐海报。 */}
+          <div className="-mt-1">
             <WorkTitle
               work={plan.work}
               className="max-md:line-clamp-2 max-md:text-base"
@@ -276,12 +278,7 @@ function PlanRow({
                   variant="outline"
                   size="sm"
                   aria-label={`${title}，${count} 个文件`}
-                  className={cn(
-                    "text-xs font-normal max-md:px-1.5",
-                    // 宽屏上唯一的文件已经露出来了，不用展开。
-                    count === 1 && !plan.trash && "md:hidden",
-                    touchArea
-                  )}
+                  className={cn("text-xs font-normal max-md:px-1.5", touchArea)}
                 />
               }
             >
@@ -300,11 +297,11 @@ function PlanRow({
         {/* 手机上展开才显示，宽屏先露出第一个文件。 */}
         <div
           className={cn(
-            "mt-3 min-w-0 rounded-lg bg-muted/60 px-3 max-md:col-span-full md:col-start-2",
+            "mt-3 flex min-w-0 flex-col justify-center rounded-lg bg-muted/60 px-3 max-md:col-span-full md:col-start-2",
             !open && "max-md:hidden"
           )}
         >
-          <ChangeList changes={plan.changes.slice(0, 1)} />
+          <ChangeList changes={plan.changes.slice(0, 1)} brief={!open} />
           <CollapsibleContent>
             <PlanChanges plan={plan} count={count} />
           </CollapsibleContent>
@@ -329,7 +326,14 @@ function PlanRow({
 }
 
 /** 一个文件的原名和新名。新名是主要内容；字幕和视频同名，只写不同的结尾。 */
-function ChangeList({ changes }: { changes: Change[] }) {
+function ChangeList({
+  changes,
+  brief = false,
+}: {
+  changes: Change[]
+  /** 原名只显示一行，各部影片的高度才一致。 */
+  brief?: boolean
+}) {
   return changes.map((change, index) => {
     const subtitle = change.kind === "subtitle" || change.kind === "inner"
     return (
@@ -340,7 +344,13 @@ function ChangeList({ changes }: { changes: Change[] }) {
         <Badge variant="outline" className={cn(tag, "text-muted-foreground")}>
           原名
         </Badge>
-        <span className="text-xs leading-5 text-muted-foreground">
+        <span
+          className={cn(
+            "text-xs leading-5 text-muted-foreground",
+            brief && "truncate"
+          )}
+          title={brief ? change.from : undefined}
+        >
           {change.from}
         </span>
         <Badge className={tag}>新名</Badge>
