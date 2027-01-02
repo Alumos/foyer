@@ -89,7 +89,7 @@ func (s *Scanner) FileTasks(ctx context.Context, status string, offset, limit in
 		return out, fmt.Errorf("查询文件步骤: %w", err)
 	}
 	rows, err = s.pool.Query(ctx, `
-		SELECT * FROM (`+currentStep+`) t WHERE $1 = '' OR status = $1 OR $1 = 'open' AND status IN ('pending', 'running')
+		SELECT * FROM (`+currentStep+`) t WHERE $1 = '' OR status = $1 OR $1 = 'open' AND status IN ('pending', 'running') OR $1 = 'done' AND status = 'skipped'
 		ORDER BY updated_at DESC, id DESC OFFSET $2 LIMIT $3`, status, offset, limit)
 	if err != nil {
 		return out, fmt.Errorf("查询文件步骤: %w", err)

@@ -4,11 +4,7 @@ import {
   type FormEvent,
   type ReactNode,
 } from "react"
-import {
-  useInfiniteQuery,
-  useMutation,
-  type UseMutationResult,
-} from "@tanstack/react-query"
+import { useInfiniteQuery, useMutation } from "@tanstack/react-query"
 
 import { FolderBrowser } from "@/components/folder-browser"
 import {
@@ -47,7 +43,7 @@ export function SubmitButton({
   children,
   ...props
 }: {
-  mutation: UseMutationResult<void, Error, string>
+  mutation: { isPending: boolean }
   children: ReactNode
 } & ComponentProps<typeof Button>) {
   return (
