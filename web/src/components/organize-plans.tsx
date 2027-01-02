@@ -172,7 +172,6 @@ function PlanCard({
     ({ id, kind, enabled }) =>
       kind === plan.work.kind && (enabled || id === plan.libraryId)
   )
-  const count = plan.videos + plan.subtitles + plan.extras + plan.others
   const error = move.error ?? videos.error
 
   return (
@@ -242,10 +241,7 @@ function PlanCard({
             )}
           </div>
           {error && <FieldError>{identifyError(error)}</FieldError>}
-          <ChangeList changes={plan.changes} />
-          {count > plan.changes.length && (
-            <AllChanges runs={plan.runs} count={count} />
-          )}
+          <PlanChanges plan={plan} />
           {plan.trash && (
             <p className="text-muted-foreground">原文件夹移到 115 回收站</p>
           )}
@@ -271,7 +267,7 @@ function PlanCard({
 
 function ChangeList({ changes }: { changes: Change[] }) {
   return (
-    <ul className="flex flex-col divide-y border-y">
+    <ul className="flex flex-col divide-y border-t">
       {changes.map((change, index) => (
         <li
           key={`${change.fileId}-${index}`}
@@ -288,14 +284,17 @@ function ChangeList({ changes }: { changes: Change[] }) {
   )
 }
 
-/** 一部剧可能有几百集，展开后再分页读。 */
-function AllChanges({ runs, count }: { runs: number[]; count: number }) {
+/** 一部剧可能有几百集，先看一个样子，展开后再分页读。 */
+function PlanChanges({ plan }: { plan: Planned }) {
   const [open, setOpen] = useState(false)
-  const list = useInfiniteQuery({ ...changesQuery(runs), enabled: open })
+  const count = plan.videos + plan.subtitles + plan.extras + plan.others
+  const list = useInfiniteQuery({ ...changesQuery(plan.runs), enabled: open })
   const changes = list.data?.pages.flatMap((page) => page.changes)
 
+  if (count <= plan.changes.length) return <ChangeList changes={plan.changes} />
   return (
     <Collapsible open={open} onOpenChange={setOpen}>
+      {!open && <ChangeList changes={plan.changes.slice(0, 1)} />}
       <CollapsibleTrigger
         render={
           <Button variant="ghost" className="-ml-2.5 max-xl:h-11">
@@ -307,7 +306,7 @@ function AllChanges({ runs, count }: { runs: number[]; count: number }) {
           </Button>
         }
       />
-      <CollapsibleContent className="flex flex-col gap-3 pt-2">
+      <CollapsibleContent className="flex flex-col gap-3">
         {list.isError ? (
           <FieldError>{identifyError(list.error)}</FieldError>
         ) : !changes ? (

@@ -8,7 +8,8 @@ import (
 const (
 	worksPerPage   = 20
 	changesPerPage = 50
-	changesPreview = 3
+	// 通常一部影片就是一个视频和几条字幕，这样一眼能看全。
+	changesPreview = 5
 	// 一次最多确认或撤回这么多次整理：几部各集散放的长剧。
 	maxRuns = 5000
 )

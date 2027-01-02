@@ -165,9 +165,13 @@ func (s *Scanner) SetFolder(ctx context.Context, account int64, role, dir string
 		if err := lockAccount(ctx, tx, account); err != nil {
 			return err
 		}
-		var active bool
-		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT FROM scans WHERE account_id = $1 AND `+activeScan+`)`, account).Scan(&active); err != nil {
+		var active, moving bool
+		if err := tx.QueryRow(ctx, `
+			SELECT EXISTS (SELECT FROM scans WHERE account_id = $1 AND `+activeScan+`), `+movingFiles+` FROM drive_accounts a WHERE id = $1`, account).Scan(&active, &moving); err != nil {
 			return fmt.Errorf("查询扫描: %w", err)
+		}
+		if moving {
+			return ErrMoving
 		}
 		if active {
 			return ErrScanActive
@@ -175,6 +179,12 @@ func (s *Scanner) SetFolder(ctx context.Context, account int64, role, dir string
 		if _, err := tx.Exec(ctx, `UPDATE media_folders SET dir_id = $3, path = $4, custom = $5 WHERE account_id = $1 AND role = $2`,
 			account, role, folder.DirID, folder.Path, folder.Custom); err != nil {
 			return fmt.Errorf("保存媒体目录: %w", err)
+		}
+		// 分类和影片文件夹还记着旧的媒体库，以后在新的里面重新找或新建。
+		if role == RoleLibrary {
+			if _, err := tx.Exec(ctx, `DELETE FROM library_dirs WHERE account_id = $1`, account); err != nil {
+				return fmt.Errorf("更新媒体库文件夹: %w", err)
+			}
 		}
 		// 停在一半的扫描还记着旧目录，继续时要从头看。
 		if _, err := tx.Exec(ctx, `UPDATE scans SET pass = 0 WHERE account_id = $1 AND status = 'stopped'`, account); err != nil {

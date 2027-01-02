@@ -86,7 +86,16 @@ func reverse(ctx context.Context, tx pgx.Tx, r organizeRun) (Plan, int64, error)
 			ToName: m.FromName, VideoID: m.VideoID, Tag: m.Tag}
 		b.Base = nameStem(m.FromName, m.Kind == "disc" || m.Kind == "folder")
 		b.Stem = b.Base
-		if m.FileID != 0 {
+		if m.Kind == "folder" {
+			// 中途修正过匹配的话，影片文件夹可能重建过，以现在的为准。
+			if err := tx.QueryRow(ctx, `
+				SELECT d.dir_id, c.dir_id FROM library_dirs d JOIN library_dirs c ON c.account_id = d.account_id AND c.library_id = d.library_id AND c.work_id IS NULL
+				WHERE d.account_id = $1 AND d.work_id = $2`, r.Account, r.Work).Scan(&b.DriveID, &b.FromDir); errors.Is(err, pgx.ErrNoRows) {
+				return back, 0, ErrNoUndo
+			} else if err != nil {
+				return back, 0, fmt.Errorf("读取影片文件夹: %w", err)
+			}
+		} else if m.FileID != 0 {
 			if err := tx.QueryRow(ctx, `SELECT parent_id FROM drive_files WHERE id = $1`, m.FileID).Scan(&b.FromDir); errors.Is(err, pgx.ErrNoRows) {
 				return back, 0, ErrNoUndo
 			} else if err != nil {

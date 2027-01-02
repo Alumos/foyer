@@ -264,6 +264,9 @@ func (o *Organizer) move(ctx context.Context, r *organizeRun) (*arrival, error) 
 			}
 		}
 	}
+	if err := o.findOthers(ctx, r, current); err != nil {
+		return a, err
+	}
 	// 一部分文件被用户移走了：还没动过就不做了，动过的把剩下的做完。
 	gone := func(m Move) bool { return m.Kind != "inner" && current[m.DriveID] == "" }
 	if slices.ContainsFunc(p.Moves, func(m Move) bool { return gone(m) && m.Kind != "other" }) {
@@ -331,6 +334,39 @@ func (o *Organizer) move(ctx context.Context, r *organizeRun) (*arrival, error) 
 		}
 	}
 	return a, nil
+}
+
+// findOthers 在撤回时找“其他”里的文件。它们没有单独的记录，影片文件夹重建过时，要在现在的文件夹里找。
+func (o *Organizer) findOthers(ctx context.Context, r *organizeRun, current map[string]string) error {
+	lost := func(m Move) bool { return m.Kind == "other" && m.FileID == 0 && current[m.DriveID] == "" }
+	if r.UndoOf == nil || !slices.ContainsFunc(r.Plan.Moves, lost) {
+		return nil
+	}
+	work := r.Work
+	if r.Kind == "match" {
+		work = r.Plan.OldWork
+	}
+	var dir string
+	err := o.pool.QueryRow(ctx, `SELECT dir_id FROM library_dirs WHERE account_id = $1 AND work_id = $2`, r.Account, work).Scan(&dir)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("查询媒体库文件夹: %w", err)
+	}
+	tree, err := walk(ctx, o.drive, r.Account, dir, nil, nil)
+	if err != nil && !errors.Is(err, p115.ErrNotFound) {
+		return err
+	}
+	for _, m := range r.Plan.Moves {
+		if !lost(m) {
+			continue
+		}
+		if at := slices.IndexFunc(tree, func(n node) bool { return n.file.ID == m.DriveID }); at >= 0 {
+			current[m.DriveID] = tree[at].file.Name
+		}
+	}
+	return nil
 }
 
 func last(dirs []string) string { return dirs[len(dirs)-1] }

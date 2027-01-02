@@ -57,13 +57,15 @@ const workColumns = `jsonb_build_object('id', w.id, 'kind', w.kind, 'tmdbId', w.
 const changeList = `
 	SELECT r.account_id, r.work_id, coalesce((m->>'fileId')::bigint, 0) AS file_id, m->>'kind' AS kind, m->>'fromName' AS from_name, m->>'toName' AS to_name,
 		array_to_string(array(SELECT jsonb_array_elements_text(r.plan->'targets'->(m->>'to')::int->'path') OFFSET 2), '/') AS folder,
-		array_position(ARRAY['folder', 'disc', 'video', 'subtitle', 'inner', 'extra', 'other'], m->>'kind') AS rank
+		array_position(ARRAY['folder', 'disc', 'video', 'subtitle', 'inner', 'extra', 'other'], m->>'kind') AS rank,
+		-- 字幕跟着它的视频排。
+		(SELECT ARRAY[season, episode] FROM file_matches WHERE file_id = coalesce((m->>'videoId')::bigint, (m->>'fileId')::bigint)) AS episode
 	FROM organize_runs r CROSS JOIN LATERAL jsonb_array_elements(r.plan->'moves') m`
 
 const changeObject = `jsonb_build_object('fileId', c.file_id, 'kind', c.kind, 'from', c.from_name, 'to', c.to_name, 'folder', c.folder)`
 
-// 同一部作品里先列视频，再按新名称排。
-const changeOrder = `c.rank > 3, c.folder, c.to_name, c.file_id`
+// 先列视频和花絮以外的，按季和集排，再按新名称排。
+const changeOrder = `c.rank > 5, c.episode NULLS FIRST, c.folder, c.rank > 3, c.to_name, c.file_id`
 
 // openPlans 是等确认和正在做的整理。
 const openPlans = `r.kind = 'organize' AND r.status IN ('planned', 'queued', 'running')`

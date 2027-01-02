@@ -221,6 +221,24 @@ func TestRealDrive(t *testing.T) {
 		t.Errorf("本地字幕 %q，%v", stored, err)
 	}
 
+	// 换媒体库、修正匹配，再逐个撤回。
+	var work int64
+	f.must(f.pool.QueryRow(t.Context(), `SELECT id FROM works`).Scan(&work))
+	f.must(o.SetCategory(t.Context(), work, 104))
+	run()
+	if moved := d.tree(t, dirs[RoleLibrary]); len(moved) != 4 || !strings.HasPrefix(moved[0], "欧美电影/甲片 (2001) {tmdb-1}/") {
+		t.Errorf("换媒体库后是 %q", moved)
+	}
+	var files []PendingFile
+	f.must(f.pool.QueryRow(t.Context(), `SELECT jsonb_agg(jsonb_build_object('id', file_id)) FROM file_matches`).Scan(&files))
+	f.must(o.Correct(t.Context(), movie(2, "乙片", 2002), files))
+	run()
+	corrected := d.tree(t, dirs[RoleLibrary])
+	t.Logf("修正匹配后：%q", corrected)
+	if len(corrected) != 4 || slices.ContainsFunc(corrected, func(p string) bool { return !strings.HasPrefix(p, "华语电影/乙片 (2002) {tmdb-2}/") }) {
+		t.Errorf("修正匹配后是 %q", corrected)
+	}
+
 	var done []int64
 	f.must(f.pool.QueryRow(t.Context(), `SELECT array_agg(id ORDER BY id DESC) FROM organize_runs`).Scan(&done))
 	for _, id := range done {

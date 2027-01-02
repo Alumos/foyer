@@ -510,16 +510,19 @@ func TestSeriesIsOneCard(t *testing.T) {
 		for i := range 30 {
 			d.put(strconv.Itoa(100+i), "1", fmt.Sprintf("某剧.2010.S01E%02d.mkv", i+1))
 		}
-	}, series(3, "某剧", 2010, tmdb.Season{Number: 1, Episodes: 30, Year: 2010}))
+		d.put("200", "1", "某剧.2010.S01E100.mkv")
+		d.put("201", "1", "某剧.2010.S01E100.chs.srt")
+	}, series(3, "某剧", 2010, tmdb.Season{Number: 1, Episodes: 100, Year: 2010}))
 	before := o.tree("Foyer 待整理")
 	o.organize()
 	page, err := o.Plans(t.Context(), 0, 20, 3)
 	o.must(err)
-	if page.Total != 1 || len(page.Items) != 1 || len(page.Items[0].Runs) != 30 || page.Items[0].Videos != 30 || len(page.Items[0].Changes) != 3 {
+	if page.Total != 1 || len(page.Items) != 1 || len(page.Items[0].Runs) != 31 || page.Items[0].Videos != 31 || len(page.Items[0].Changes) != 3 {
 		t.Fatalf("计划 %d 部，%+v", page.Total, page.Items)
 	}
 	changes, err := o.Changes(t.Context(), page.Items[0].Runs, 25, 10)
-	if err != nil || changes.Total != 30 || len(changes.Changes) != 5 || changes.Changes[0].From != "某剧.2010.S01E26.mkv" || changes.Changes[0].Folder != "Season 01" {
+	if err != nil || changes.Total != 32 || len(changes.Changes) != 7 || changes.Changes[0].From != "某剧.2010.S01E26.mkv" || changes.Changes[0].Folder != "Season 01" ||
+		changes.Changes[5].From != "某剧.2010.S01E100.mkv" || changes.Changes[6].From != "某剧.2010.S01E100.chs.srt" {
 		t.Errorf("第 26 集起 %+v，%v", changes, err)
 	}
 	o.confirm()
@@ -528,7 +531,7 @@ func TestSeriesIsOneCard(t *testing.T) {
 	}
 	records, err := o.Records(t.Context(), 0, 20)
 	o.must(err)
-	if records.Total != 1 || records.Items[0].Videos != 30 || !records.Items[0].Undoable {
+	if records.Total != 1 || records.Items[0].Videos != 31 || !records.Items[0].Undoable {
 		t.Fatalf("记录 %+v", records)
 	}
 	o.must(o.Undo(t.Context(), records.Items[0].Runs...))
@@ -578,4 +581,49 @@ func TestAssignSubtitles(t *testing.T) {
 	o.must(NewIdentifier(o.fixture.pool, o.disk, &fakeTMDb{}, nil, o.fixture.log).Work(t.Context()))
 	o.wantTree("Foyer 待整理")
 	o.wantTree("Foyer 未识别", "两部/花絮.mkv")
+}
+
+// 更换媒体库目录后，新的影片放进新目录；正在整理时不能更换。
+func TestLibraryFolderChanged(t *testing.T) {
+	o := newOrganizeFixture(t, func(d *fakeDrive) { d.put("10", "1", "甲片 (2001).mkv") }, movie(1, "甲片", 2001))
+	o.organize()
+	o.confirm()
+	o.exec(`UPDATE organize_runs SET status = 'running'`)
+	o.disk.put("600", "0", "新媒体库")
+	if err := o.SetFolder(t.Context(), o.account, RoleLibrary, "600"); !errors.Is(err, ErrMoving) {
+		t.Errorf("正在整理时更换目录：%v", err)
+	}
+	o.exec(`UPDATE organize_runs SET status = 'done'`)
+	o.must(o.SetFolder(t.Context(), o.account, RoleLibrary, "600"))
+	o.disk.put("11", "1", "甲片 (2001) 1080p.mkv")
+	o.settleAll(movie(1, "甲片", 2001))
+	o.inspectAll()
+	o.organize()
+	o.confirm()
+	if got := o.tree("新媒体库"); len(got) != 1 || !strings.HasPrefix(got[0], "华语电影/甲片 (2001) {tmdb-1}/") {
+		t.Errorf("新目录里是 %q", got)
+	}
+}
+
+// 换媒体库后又修正匹配，影片文件夹中途会重建，逐个撤回仍要回到最初的样子。
+func TestUndoChain(t *testing.T) {
+	o := newOrganizeFixture(t, putFilm, movie(1, "甲片", 2001))
+	before := slices.DeleteFunc(o.tree("Foyer 待整理"), func(s string) bool { return strings.HasSuffix(s, ".txt") || strings.HasSuffix(s, ".jpg") })
+	o.organize()
+	o.confirm()
+	o.must(o.SetCategory(t.Context(), o.workID(1), 104))
+	o.organize()
+	o.must(o.Correct(t.Context(), movie(2, "乙片", 2002), []PendingFile{{ID: o.fileID("11")}}))
+	o.organize()
+	runs := o.runs("done")
+	slices.Reverse(runs)
+	for _, id := range runs {
+		o.must(o.Undo(t.Context(), id))
+		o.organize()
+	}
+	if failed := o.runs("failed"); len(failed) > 0 {
+		t.Errorf("没有撤回成功：%v", failed)
+	}
+	o.wantTree("Foyer 待整理", before...)
+	o.wantTree("Foyer 媒体库", "华语电影/", "欧美电影/")
 }

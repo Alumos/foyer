@@ -58,7 +58,7 @@ export function SubtitleDialog({
             {problem.name}
           </DialogTitle>
         </DialogHeader>
-        <FieldGroup className="-mx-4 overflow-y-auto px-4 pb-1">
+        <FieldGroup className="-mx-4 w-auto overflow-y-auto px-4 pb-1">
           {subtitles.map(({ id, name }) => (
             <Field key={id}>
               <FieldLabel htmlFor={`subtitle-${id}`} className="wrap-anywhere">
