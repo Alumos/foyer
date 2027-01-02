@@ -6,6 +6,7 @@ import (
 	"crypto/cipher"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"sync"
 	"time"
@@ -48,8 +49,10 @@ type Client interface {
 	Links(ctx context.Context, pickCodes []string, userAgent string) (map[string]p115.Link, error)
 	Mkdir(ctx context.Context, parent, name string) (string, error)
 	Rename(ctx context.Context, fileID, name string) error
+	RenameMany(ctx context.Context, names map[string]string) error
 	Move(ctx context.Context, fileIDs []string, parent string) error
 	Delete(ctx context.Context, fileIDs []string) error
+	Upload(ctx context.Context, parent, name string, content io.Reader) (p115.File, error)
 }
 
 type Account struct {
@@ -332,7 +335,7 @@ func (s *Service) Delete(ctx context.Context, id int64, fileIDs []string) error 
 	return s.change(ctx, id, false, func(c Client) error { return c.Delete(ctx, fileIDs) })
 }
 
-// BackgroundMkdir 和 BackgroundMove 供后台任务使用：按账号限速，风控暂停期内返回 ErrPaused。
+// BackgroundMkdir、BackgroundMove、BackgroundRename、BackgroundDelete 和 BackgroundUpload 供后台任务使用：按账号限速，风控暂停期内返回 ErrPaused。
 func (s *Service) BackgroundMkdir(ctx context.Context, id int64, parent, name string) (dir string, err error) {
 	if err := s.wait(ctx, id); err != nil {
 		return "", err
@@ -346,6 +349,31 @@ func (s *Service) BackgroundMove(ctx context.Context, id int64, fileIDs []string
 		return err
 	}
 	return s.change(ctx, id, true, func(c Client) error { return c.Move(ctx, fileIDs, parent) })
+}
+
+// BackgroundRename 一次改多个名称，键是文件编号。
+func (s *Service) BackgroundRename(ctx context.Context, id int64, names map[string]string) error {
+	if err := s.wait(ctx, id); err != nil {
+		return err
+	}
+	return s.change(ctx, id, true, func(c Client) error { return c.RenameMany(ctx, names) })
+}
+
+// BackgroundDelete 把文件移到 115 回收站。
+func (s *Service) BackgroundDelete(ctx context.Context, id int64, fileIDs []string) error {
+	if err := s.wait(ctx, id); err != nil {
+		return err
+	}
+	return s.change(ctx, id, true, func(c Client) error { return c.Delete(ctx, fileIDs) })
+}
+
+// BackgroundUpload 传一个小文件到 parent。
+func (s *Service) BackgroundUpload(ctx context.Context, id int64, parent, name string, content io.Reader) (file p115.File, err error) {
+	if err := s.wait(ctx, id); err != nil {
+		return p115.File{}, err
+	}
+	err = s.change(ctx, id, true, func(c Client) (err error) { file, err = c.Upload(ctx, parent, name, content); return err })
+	return file, err
 }
 
 func (s *Service) change(ctx context.Context, id int64, background bool, do func(Client) error) error {

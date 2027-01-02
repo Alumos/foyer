@@ -18,8 +18,12 @@ import (
 // 移动没有完成时，过这么久再试。
 const moveRetry = 5 * time.Minute
 
-// ErrMoving 表示正在移动未识别的文件，这时扫描会把移到一半的文件当成不见了。
-var ErrMoving = errors.New("正在移动未识别的文件")
+// movingFiles 判断账号 a.id 是不是正在移动文件，这时扫描会把移到一半的文件当成不见了。
+const movingFiles = `(EXISTS (SELECT FROM pending_groups WHERE account_id = a.id AND place IN ('moving', 'splitting'))
+	OR EXISTS (SELECT FROM organize_runs WHERE account_id = a.id AND status = 'running'))`
+
+// ErrMoving 表示正在移动文件，要等移完再扫描。
+var ErrMoving = errors.New("正在移动文件")
 
 type unmatchedGroup struct {
 	ID, Account int64
@@ -35,7 +39,9 @@ type unmatchedGroup struct {
 func (i *Identifier) moveUnmatched(ctx context.Context) error {
 	rows, err := i.pool.Query(ctx, `
 		SELECT g.id, g.account_id, g.drive_id, g.name, g.dir, g.place FROM pending_groups g
-		WHERE (g.move_at IS NULL OR g.move_at <= now()) AND (g.place IN ('moving', 'splitting') OR g.place = 'pending' AND g.settled_at IS NOT NULL
+		WHERE NOT EXISTS (SELECT FROM drive_accounts WHERE id = g.account_id AND stopped <> '')
+			AND NOT EXISTS (SELECT FROM organize_runs WHERE account_id = g.account_id AND status = 'running')
+			AND (g.move_at IS NULL OR g.move_at <= now()) AND (g.place IN ('moving', 'splitting') OR g.place = 'pending' AND g.settled_at IS NOT NULL
 			AND EXISTS (SELECT FROM drive_files f JOIN file_steps s ON s.file_id = f.id
 				WHERE f.group_id = g.id AND s.step = 'identify' AND s.status = 'failed')
 			AND NOT EXISTS (SELECT FROM drive_files f LEFT JOIN file_steps s ON s.file_id = f.id AND s.step = 'identify'
@@ -49,10 +55,22 @@ func (i *Identifier) moveUnmatched(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("查询未识别的文件: %w", err)
 	}
+	stopped := map[int64]bool{}
 	for _, g := range groups {
+		if stopped[g.Account] {
+			continue
+		}
 		if err := i.moveGroup(ctx, g); err != nil {
 			if ctx.Err() != nil {
 				return nil
+			}
+			if reason := stopReason(err); reason != "" {
+				i.log.Warn("移到未识别停止", "account", g.Account, "group", g.ID, "reason", reason, "error", err)
+				stopped[g.Account] = true
+				if err := stopAccount(ctx, i.pool, g.Account, reason); err != nil {
+					return err
+				}
+				continue
 			}
 			i.log.Warn("移到未识别没有完成，稍后再试", "group", g.ID, "error", err)
 			if _, err := i.pool.Exec(ctx, `UPDATE pending_groups SET move_at = now() + make_interval(secs => $2) WHERE id = $1`,
@@ -76,7 +94,10 @@ func (i *Identifier) moveGroup(ctx context.Context, g unmatchedGroup) error {
 		}
 	}
 
-	rows, err := i.pool.Query(ctx, `SELECT file_id FROM drive_files WHERE group_id = $1 ORDER BY id`, g.ID)
+	// 原盘文件夹里的字幕跟着文件夹走，不单独移出来。
+	rows, err := i.pool.Query(ctx, `
+		SELECT file_id FROM drive_files f WHERE group_id = $1
+			AND NOT EXISTS (SELECT FROM drive_files d WHERE d.account_id = f.account_id AND d.disc AND d.file_id = f.parent_id) ORDER BY id`, g.ID)
 	if err != nil {
 		return fmt.Errorf("查询要移动的文件: %w", err)
 	}
@@ -120,14 +141,16 @@ func (i *Identifier) moveGroup(ctx context.Context, g unmatchedGroup) error {
 // claim 记下这一组要移动。扫描正在进行时不动，g.Place 保持 pending。
 func (i *Identifier) claim(ctx context.Context, g *unmatchedGroup, unmatchedDir string) error {
 	rows, err := i.pool.Query(ctx, `
-		SELECT f.id, f.name, f.parent_id, f.kind, coalesce(s.status, '') FROM drive_files f
+		SELECT f.id, f.file_id, f.name, f.parent_id, f.kind, f.disc, coalesce(s.status, '') FROM drive_files f
 		LEFT JOIN file_steps s ON s.file_id = f.id AND s.step = 'identify' WHERE f.group_id = $1 ORDER BY f.id`, g.ID)
 	if err != nil {
 		return fmt.Errorf("查询要移动的文件: %w", err)
 	}
 	type member struct {
-		ID                         int64
-		Name, Parent, Kind, Status string
+		ID                          int64
+		DriveID, Name, Parent, Kind string
+		Disc                        bool
+		Status                      string
 	}
 	members, err := pgx.CollectRows(rows, pgx.RowToStructByPos[member])
 	if err != nil {
@@ -151,6 +174,12 @@ func (i *Identifier) claim(ctx context.Context, g *unmatchedGroup, unmatchedDir 
 			if sub.Kind != "subtitle" {
 				continue
 			}
+			if at := slices.IndexFunc(members, func(m member) bool { return m.Disc && m.DriveID == sub.Parent }); at >= 0 {
+				if members[at].Status == "failed" {
+					failed = append(failed, sub.ID)
+				}
+				continue
+			}
 			var names []string
 			var owners []member
 			for _, v := range members {
@@ -162,7 +191,7 @@ func (i *Identifier) claim(ctx context.Context, g *unmatchedGroup, unmatchedDir 
 				failed = append(failed, sub.ID)
 			}
 		}
-		if folder, err = i.folderIn(ctx, g.Account, unmatchedDir, g.Name); err != nil {
+		if folder, err = folderIn(ctx, i.drive, g.Account, unmatchedDir, g.Name); err != nil {
 			return err
 		}
 	}
@@ -202,9 +231,9 @@ func (i *Identifier) claim(ctx context.Context, g *unmatchedGroup, unmatchedDir 
 }
 
 // folderIn 在 parent 里找同名的文件夹，没有就新建。
-func (i *Identifier) folderIn(ctx context.Context, account int64, parent, name string) (string, error) {
+func folderIn(ctx context.Context, d Drive, account int64, parent, name string) (string, error) {
 	find := func() (string, error) {
-		files, err := listAll(ctx, i.drive, account, parent)
+		files, err := listAll(ctx, d, account, parent)
 		if at := slices.IndexFunc(files, func(f p115.File) bool { return f.Dir && f.Name == name }); at >= 0 {
 			return files[at].ID, nil
 		}
@@ -214,10 +243,10 @@ func (i *Identifier) folderIn(ctx context.Context, account int64, parent, name s
 	if err != nil || id != "" {
 		return id, err
 	}
-	id, err = i.drive.BackgroundMkdir(ctx, account, parent, name)
+	id, err = d.BackgroundMkdir(ctx, account, parent, name)
 	if errors.Is(err, p115.ErrExists) || err == nil && id == "" {
 		if id, err = find(); err == nil && id == "" {
-			err = fmt.Errorf("新建“未识别”里的文件夹后没有找到它")
+			err = fmt.Errorf("新建文件夹后没有找到它")
 		}
 	}
 	return id, err
@@ -298,6 +327,11 @@ var (
 	ErrHandled     = errors.New("待处理的视频已经有变化")
 	ErrNeedEpisode = errors.New("剧集要填季和集")
 )
+
+// Lookup 取一部作品的完整资料。
+func (i *Identifier) Lookup(ctx context.Context, kind string, tmdbID int) (tmdb.Work, error) {
+	return i.meta.Work(ctx, kind, tmdbID)
+}
 
 // Match 采用用户选定的作品，视频继续往下走。
 func (i *Identifier) Match(ctx context.Context, kind string, tmdbID int, files []PendingFile) error {

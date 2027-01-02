@@ -16,7 +16,7 @@ type Config struct {
 	// DataDir 存放密钥等不进数据库的文件。
 	DataDir  string
 	LogLevel slog.Level
-	// DriveReadOnly 为 true 时，识别失败的不移到“未识别”，供开发时保护真实文件。
+	// DriveReadOnly 为 true 时不整理，识别失败的也不移到“未识别”，供开发时保护真实文件。
 	DriveReadOnly bool
 	// FFprobe 是 ffprobe 的位置，为空时从 PATH 里找。
 	FFprobe string

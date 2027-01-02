@@ -27,7 +27,7 @@ type handler struct {
 	library  *library.Service
 	scans    *library.Scanner
 	identify *library.Identifier
-	inspect  *library.Inspector
+	organize *library.Organizer
 	settings *settings.Service
 	tmdb     *tmdb.Client
 	log      *slog.Logger
@@ -40,7 +40,7 @@ type Options struct {
 	Drive    *drive.Service
 	Scans    *library.Scanner
 	Identify *library.Identifier
-	Inspect  *library.Inspector
+	Organize *library.Organizer
 	Settings *settings.Service
 	TMDb     *tmdb.Client
 	Log      *slog.Logger
@@ -51,7 +51,7 @@ type Options struct {
 
 func New(o Options) http.Handler {
 	h := &handler{pool: o.Pool, auth: auth.New(o.Pool), drive: o.Drive, library: library.New(o.Pool), scans: o.Scans,
-		identify: o.Identify, inspect: o.Inspect, settings: o.Settings, tmdb: o.TMDb, log: o.Log, version: o.Version}
+		identify: o.Identify, organize: o.Organize, settings: o.Settings, tmdb: o.TMDb, log: o.Log, version: o.Version}
 
 	// 新接口注册在这里，默认都要登录。
 	api := http.NewServeMux()
@@ -64,6 +64,7 @@ func New(o Options) http.Handler {
 	h.registerFiles(api)
 	h.registerMedia(api)
 	h.registerIdentify(api)
+	h.registerOrganize(api)
 	api.HandleFunc("POST /api/drive/logins", requireAdmin(h.driveLoginStart))
 	api.HandleFunc("GET /api/drive/logins/{id}", requireAdmin(h.driveLoginStatus))
 	api.HandleFunc("DELETE /api/drive/logins/{id}", requireAdmin(h.driveLoginCancel))

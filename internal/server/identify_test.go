@@ -26,7 +26,7 @@ func TestIdentify(t *testing.T) {
 	}
 	movies := tmdb.New(options.TMDbClient)
 	h := New(Options{Pool: pool, Drive: drives, Scans: library.NewScanner(pool, &mediaDrive{}, log), Settings: options, TMDb: movies,
-		Identify: library.NewIdentifier(pool, &mediaDrive{}, movies, options, log), Log: log, Web: fstest.MapFS{"index.html": {}}})
+		Identify: library.NewIdentifier(pool, &mediaDrive{}, movies, options, log), Organize: library.NewOrganizer(pool, &mediaDrive{}, log), Log: log, Web: fstest.MapFS{"index.html": {}}})
 	b := newBrowser(t, h, "192.0.2.1")
 	b.do("POST", "/api/setup", credentials{Name: "admin", Password: "long enough"})
 
@@ -52,6 +52,13 @@ func TestIdentify(t *testing.T) {
 		{"GET", "/api/tmdb/posters/x.svg", nil, http.StatusNotFound, "not_found"},
 		{"POST", "/api/pending/match", body{"kind": "movie", "tmdbId": 1}, http.StatusUnprocessableEntity, "invalid_change"},
 		{"POST", "/api/pending/match", body{"kind": "series", "tmdbId": 1, "files": []body{{"id": 1}}}, http.StatusUnprocessableEntity, "need_episode"},
+		{"PUT", "/api/organize/settings", body{"auto": true}, http.StatusNoContent, ""},
+		{"POST", "/api/organize/confirm", body{"ids": []int{}}, http.StatusUnprocessableEntity, "invalid_change"},
+		{"POST", "/api/organize/confirm", body{"ids": []int{1}}, http.StatusNoContent, ""},
+		{"POST", "/api/organize/undo", body{"ids": []int{1}}, http.StatusConflict, "cannot_undo"},
+		{"POST", "/api/organize/match", body{"kind": "movie", "tmdbId": 0}, http.StatusUnprocessableEntity, "invalid_change"},
+		{"PUT", "/api/works/9/library", body{"libraryId": 101}, http.StatusNotFound, "not_found"},
+		{"POST", "/api/organize/subtitles", []body{{"id": 1, "videoId": 2}}, http.StatusConflict, "pending_changed"},
 	} {
 		w := b.do(c.method, c.path, c.in)
 		if c.code != "" {
@@ -65,6 +72,11 @@ func TestIdentify(t *testing.T) {
 		"/api/settings/proxy": `{"url":"http://u:xxxxx@127.0.0.1:9","tmdb":true,"ai":false}`,
 		"/api/ai/providers":   `[{"id":1,"name":"服务商","baseUrl":"https://ai.example.com/v1","model":"m","enabled":true}]`,
 		"/api/pending":        `[]`,
+
+		"/api/organize/settings": `{"auto":true,"readOnly":false}`,
+		"/api/organize/plans":    `{"total":0,"ready":[],"items":[]}`,
+		"/api/organize/records":  `{"total":0,"items":[]}`,
+		"/api/organize/problems": `[]`,
 	} {
 		if got := strings.TrimSpace(b.do("GET", path, nil).Body.String()); got != want {
 			t.Errorf("%s 得到 %s，应为 %s", path, got, want)

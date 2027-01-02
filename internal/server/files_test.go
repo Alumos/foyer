@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"io"
 	"log/slog"
 	"net/http"
 	"slices"
@@ -31,6 +32,8 @@ func (c fileClient) note(parts ...string) error {
 func (c fileClient) Mkdir(_ context.Context, parent, name string) (string, error) {
 	return "", c.note("mkdir", parent, name)
 }
+func (c fileClient) RenameMany(context.Context, map[string]string) error { return nil }
+
 func (c fileClient) Rename(_ context.Context, id, name string) error {
 	return c.note("rename", id, name)
 }
@@ -106,4 +109,8 @@ func TestDriveFiles(t *testing.T) {
 	if want := []string{"mkdir 0 新目录", "rename 7 b.mkv", "move 7,8 0", "delete 7"}; !slices.Equal(changes, want) {
 		t.Errorf("改动 %q，应为 %q", changes, want)
 	}
+}
+
+func (fileClient) Upload(context.Context, string, string, io.Reader) (p115.File, error) {
+	return p115.File{}, nil
 }

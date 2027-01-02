@@ -256,7 +256,7 @@ func TestIdentify(t *testing.T) {
 		t.Fatalf("只读时移动了 %q", d.moves)
 	}
 
-	// 风控时不丢记录，期间不能扫描；恢复后接着移。
+	// 风控时停下账号，不丢记录，期间不能扫描；用户点继续后接着移。
 	i.ReadOnly = false
 	d.moveErr = p115.ErrBlocked
 	f.must(i.Work(t.Context()))
@@ -264,7 +264,11 @@ func TestIdentify(t *testing.T) {
 		t.Errorf("移到一半时扫描：%v", err)
 	}
 	d.moveErr = nil
-	f.exec(`UPDATE pending_groups SET move_at = NULL`)
+	f.must(i.Work(t.Context()))
+	if stopped, err := f.Stopped(t.Context()); err != nil || len(stopped) != 1 || len(d.moves) != 1 {
+		t.Errorf("没点继续：停下 %+v，移动 %q，%v", stopped, d.moves, err)
+	}
+	f.must(f.ResumeAccount(t.Context(), f.account))
 	f.must(i.Work(t.Context()))
 	unmatched := "9002"
 	if f.disk.files[unmatched].Name != "Foyer 未识别" {

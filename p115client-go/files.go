@@ -119,8 +119,16 @@ func (c *Client) Mkdir(ctx context.Context, parent, name string) (string, error)
 
 // Rename 改名。文件名必须带原来的扩展名：115 不允许改扩展名，不带时会截掉最后一个句点之后的内容。
 func (c *Client) Rename(ctx context.Context, fileID, name string) error {
-	return c.call(ctx, request{op: "改名", url: "https://webapi.115.com/files/batch_rename",
-		form: url.Values{"files_new_name[" + fileID + "]": {name}}}, &struct{}{})
+	return c.RenameMany(ctx, map[string]string{fileID: name})
+}
+
+// RenameMany 一次改多个名称，键是文件编号，规则和 Rename 相同。
+func (c *Client) RenameMany(ctx context.Context, names map[string]string) error {
+	form := url.Values{}
+	for fileID, name := range names {
+		form.Set("files_new_name["+fileID+"]", name)
+	}
+	return c.call(ctx, request{op: "改名", url: "https://webapi.115.com/files/batch_rename", form: form}, &struct{}{})
 }
 
 // Move 把文件或目录移到 parent 下。同名时两个都保留；115 对文件的默认做法是直接覆盖，而且不能恢复。

@@ -129,6 +129,16 @@ func redact(raw string) string {
 	return u.Redacted()
 }
 
+// AutoOrganize 返回有没有打开自动整理，默认关闭。
+func (s *Service) AutoOrganize(ctx context.Context) (on bool, err error) {
+	err = s.get(ctx, "auto_organize", &on)
+	return on, err
+}
+
+func (s *Service) SetAutoOrganize(ctx context.Context, on bool) error {
+	return s.put(ctx, "auto_organize", on)
+}
+
 // TMDbClient 返回访问 TMDb 用的连接和密钥，没填时密钥为空。
 func (s *Service) TMDbClient(ctx context.Context) (*http.Client, string, error) {
 	key, err := s.TMDbKey(ctx)

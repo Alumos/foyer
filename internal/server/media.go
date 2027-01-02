@@ -104,12 +104,12 @@ func (h *handler) registerMedia(api *http.ServeMux) {
 	handle("POST /api/scans/{id}/resume", h.withID(func(r *http.Request, id int64) error {
 		return h.scans.Resume(r.Context(), id)
 	}))
-	handle("GET /api/probes/stopped", func(w http.ResponseWriter, r *http.Request) {
-		stopped, err := h.inspect.Stopped(r.Context())
+	handle("GET /api/drive/stopped", func(w http.ResponseWriter, r *http.Request) {
+		stopped, err := h.scans.Stopped(r.Context())
 		h.mediaResult(w, stopped, err)
 	})
-	handle("POST /api/drive/accounts/{id}/probe/resume", h.withID(func(r *http.Request, id int64) error {
-		return h.inspect.Resume(r.Context(), id)
+	handle("POST /api/drive/accounts/{id}/resume", h.withID(func(r *http.Request, id int64) error {
+		return h.scans.ResumeAccount(r.Context(), id)
 	}))
 	handle("GET /api/tasks/files", func(w http.ResponseWriter, r *http.Request) {
 		status := r.URL.Query().Get("status")
@@ -166,7 +166,7 @@ func (h *handler) mediaError(w http.ResponseWriter, err error) {
 		{library.ErrFallback, http.StatusUnprocessableEntity, "library_fallback"},
 		{library.ErrBadOrder, http.StatusUnprocessableEntity, "invalid_change"},
 		{library.ErrScanActive, http.StatusConflict, "scan_active"},
-		{library.ErrMoving, http.StatusConflict, "unmatched_moving"},
+		{library.ErrMoving, http.StatusConflict, "files_moving"},
 		{library.ErrCannotStart, http.StatusConflict, "scan_stale"},
 		{library.ErrNotEnabled, http.StatusConflict, "media_not_enabled"},
 		{drive.ErrPaused, http.StatusServiceUnavailable, "drive_blocked"},

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -62,6 +63,7 @@ func (c fakeClient) Space(context.Context) (p115.Space, error) {
 func (fakeClient) List(context.Context, string, int, int) (p115.Page, error) { return p115.Page{}, nil }
 func (fakeClient) Mkdir(context.Context, string, string) (string, error)     { return "", nil }
 func (fakeClient) Rename(context.Context, string, string) error              { return nil }
+func (fakeClient) RenameMany(context.Context, map[string]string) error       { return nil }
 func (fakeClient) Move(context.Context, []string, string) error              { return nil }
 func (fakeClient) Delete(context.Context, []string) error                    { return nil }
 func (c fakeClient) Link(_ context.Context, pickCode, userAgent string) (p115.Link, error) {
@@ -429,4 +431,8 @@ func TestBackgroundLinks(t *testing.T) {
 	if _, err := s.BackgroundLinks(t.Context(), id, []string{"a"}, "Foyer"); !errors.Is(err, ErrPaused) {
 		t.Errorf("暂停期内：%v", err)
 	}
+}
+
+func (fakeClient) Upload(context.Context, string, string, io.Reader) (p115.File, error) {
+	return p115.File{}, nil
 }

@@ -104,7 +104,7 @@ func (p *probeFixture) settleAll(works ...tmdb.Work) {
 
 func (p *probeFixture) inspectAll() {
 	p.Helper()
-	for range 20 {
+	for range 50 {
 		again, err := p.Inspector.Work(p.Context())
 		p.must(err)
 		if !again {
@@ -148,6 +148,7 @@ func TestInspectErrors(t *testing.T) {
 	p.settleAll(movie(1, "甲", 2001), movie(2, "乙", 2002))
 	reset := func() {
 		p.cdn.status, p.disk.err, p.prober.err, p.disk.links = 0, nil, nil, nil
+		p.exec(`UPDATE drive_accounts SET stopped = ''`)
 		p.exec(`DELETE FROM file_steps WHERE step = 'organize'`)
 		p.exec(`UPDATE file_steps SET status = 'pending', reason = '', attempts = 0, next_at = NULL WHERE step = 'probe'`)
 	}
@@ -171,7 +172,7 @@ func TestInspectErrors(t *testing.T) {
 			t.Errorf("%s：请求了 %d 次", c.name, len(p.disk.links))
 		}
 		stopped, err := p.Stopped(t.Context())
-		if err != nil || len(stopped) != 1 || stopped[0] != (StoppedProbe{p.account, c.reason}) {
+		if err != nil || len(stopped) != 1 || stopped[0] != (Stopped{p.account, c.reason}) {
 			t.Errorf("%s：%+v，%v", c.name, stopped, err)
 		}
 	}
@@ -179,17 +180,17 @@ func TestInspectErrors(t *testing.T) {
 	// 恢复正常后也要等用户点继续。
 	p.cdn.status, p.disk.err = 0, nil
 	p.inspectAll()
-	p.expect("乙 (2002).mkv probe pending login_required", "甲 (2001).mkv probe pending")
+	p.expect("乙 (2002).mkv probe pending", "甲 (2001).mkv probe pending")
 	p.exec(`UPDATE drive_accounts SET blocked_until = now() + interval '1 hour'`)
-	if err := p.Inspector.Resume(t.Context(), p.account); !errors.Is(err, drive.ErrPaused) {
+	if err := p.ResumeAccount(t.Context(), p.account); !errors.Is(err, drive.ErrPaused) {
 		t.Errorf("还在暂停期：%v", err)
 	}
 	p.exec(`UPDATE drive_accounts SET blocked_until = NULL, status = 'login_required'`)
-	if err := p.Inspector.Resume(t.Context(), p.account); !errors.Is(err, p115.ErrLoginRequired) {
+	if err := p.ResumeAccount(t.Context(), p.account); !errors.Is(err, p115.ErrLoginRequired) {
 		t.Errorf("登录失效：%v", err)
 	}
 	p.exec(`UPDATE drive_accounts SET status = 'ok'`)
-	p.must(p.Inspector.Resume(t.Context(), p.account))
+	p.must(p.ResumeAccount(t.Context(), p.account))
 	p.inspectAll()
 	p.expect("乙 (2002).mkv organize pending", "甲 (2001).mkv organize pending")
 	p.exec(`DELETE FROM media_info`)

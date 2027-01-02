@@ -11,6 +11,7 @@
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as LibraryRouteImport } from './routes/library'
+import { Route as OrganizeFilmsRouteImport } from './routes/organize/films'
 import { Route as OrganizePendingRouteImport } from './routes/organize/pending'
 import { Route as StorageAccountsRouteImport } from './routes/storage/accounts'
 import { Route as StorageFilesRouteImport } from './routes/storage/files'
@@ -29,6 +30,11 @@ const IndexRoute = IndexRouteImport.update({
 const LibraryRoute = LibraryRouteImport.update({
   id: '/library',
   path: '/library',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const OrganizeFilmsRoute = OrganizeFilmsRouteImport.update({
+  id: '/organize/films',
+  path: '/organize/films',
   getParentRoute: () => rootRouteImport,
 } as any)
 const OrganizePendingRoute = OrganizePendingRouteImport.update({
@@ -80,6 +86,7 @@ const TasksStatusRoute = TasksStatusRouteImport.update({
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/library': typeof LibraryRoute
+  '/organize/films': typeof OrganizeFilmsRoute
   '/organize/pending': typeof OrganizePendingRoute
   '/storage/accounts': typeof StorageAccountsRoute
   '/storage/files': typeof StorageFilesRoute
@@ -93,6 +100,7 @@ export interface FileRoutesByFullPath {
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/library': typeof LibraryRoute
+  '/organize/films': typeof OrganizeFilmsRoute
   '/organize/pending': typeof OrganizePendingRoute
   '/storage/accounts': typeof StorageAccountsRoute
   '/storage/files': typeof StorageFilesRoute
@@ -107,6 +115,7 @@ export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/library': typeof LibraryRoute
+  '/organize/films': typeof OrganizeFilmsRoute
   '/organize/pending': typeof OrganizePendingRoute
   '/storage/accounts': typeof StorageAccountsRoute
   '/storage/files': typeof StorageFilesRoute
@@ -122,6 +131,7 @@ export interface FileRouteTypes {
   fullPaths:
     | '/'
     | '/library'
+    | '/organize/films'
     | '/organize/pending'
     | '/storage/accounts'
     | '/storage/files'
@@ -135,6 +145,7 @@ export interface FileRouteTypes {
   to:
     | '/'
     | '/library'
+    | '/organize/films'
     | '/organize/pending'
     | '/storage/accounts'
     | '/storage/files'
@@ -148,6 +159,7 @@ export interface FileRouteTypes {
     | '__root__'
     | '/'
     | '/library'
+    | '/organize/films'
     | '/organize/pending'
     | '/storage/accounts'
     | '/storage/files'
@@ -162,6 +174,7 @@ export interface FileRouteTypes {
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   LibraryRoute: typeof LibraryRoute
+  OrganizeFilmsRoute: typeof OrganizeFilmsRoute
   OrganizePendingRoute: typeof OrganizePendingRoute
   StorageAccountsRoute: typeof StorageAccountsRoute
   StorageFilesRoute: typeof StorageFilesRoute
@@ -187,6 +200,13 @@ declare module '@tanstack/react-router' {
       path: '/library'
       fullPath: '/library'
       preLoaderRoute: typeof LibraryRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/organize/films': {
+      id: '/organize/films'
+      path: '/organize/films'
+      fullPath: '/organize/films'
+      preLoaderRoute: typeof OrganizeFilmsRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/organize/pending': {
@@ -258,6 +278,7 @@ declare module '@tanstack/react-router' {
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   LibraryRoute: LibraryRoute,
+  OrganizeFilmsRoute: OrganizeFilmsRoute,
   OrganizePendingRoute: OrganizePendingRoute,
   StorageAccountsRoute: StorageAccountsRoute,
   StorageFilesRoute: StorageFilesRoute,

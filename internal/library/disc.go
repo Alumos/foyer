@@ -38,6 +38,10 @@ func saveDisc(ctx context.Context, tx pgx.Tx, account int64, f *scanFolder, file
 	if err := retryMovedBack(ctx, tx, account, *f.group, []string{f.dir}); err != nil {
 		return err
 	}
+	// 内容有没有变，要等整组看完由 sumDiscs 判断。
+	if err := forgetChanged(ctx, tx, account, *f.group, parents, []p115.File{{ID: f.dir, Name: name}}); err != nil {
+		return err
+	}
 	_, err := tx.Exec(ctx, `
 		WITH saved AS (
 			INSERT INTO drive_files (account_id, group_id, folders, seen_at, file_id, pick_code, name, size, sha1, disc)
@@ -49,10 +53,15 @@ func saveDisc(ctx context.Context, tx pgx.Tx, account int64, f *scanFolder, file
 	return err
 }
 
-func (f *scanFolder) saveDiscFiles(ctx context.Context, tx pgx.Tx, account, _ int64, _ []string, files []p115.File) error {
+func (f *scanFolder) saveDiscFiles(ctx context.Context, tx pgx.Tx, account, group int64, folders []string, files []p115.File) error {
 	var ids, picks, names, sha1s []string
 	var sizes []int64
+	var subtitles []p115.File
 	for _, file := range files {
+		if fileKind(file.Name) == "subtitle" {
+			subtitles = append(subtitles, file)
+			continue
+		}
 		ids, picks, names = append(ids, file.ID), append(picks, file.PickCode), append(names, strings.ToLower(file.Name))
 		sha1s, sizes = append(sha1s, file.SHA1), append(sizes, file.Size)
 	}
@@ -62,10 +71,13 @@ func (f *scanFolder) saveDiscFiles(ctx context.Context, tx pgx.Tx, account, _ in
 		WHERE d.account_id = $1 AND d.file_id = $2
 		ON CONFLICT (disc_id, file_id) DO UPDATE SET pick_code = EXCLUDED.pick_code, name = EXCLUDED.name, sha1 = EXCLUDED.sha1,
 			size = EXCLUDED.size, seen_at = now()`, account, *f.disc, ids, picks, names, sha1s, sizes)
-	return err
+	if err != nil {
+		return err
+	}
+	return saveFiles(ctx, tx, account, group, folders, subtitles)
 }
 
-// sumDiscs 在看完一组后，由里面的文件算出每套原盘的 SHA1 和大小。内容换过的，步骤从头来。
+// sumDiscs 在看完一组后，由里面的文件算出每套原盘的 SHA1 和大小。内容换过的，步骤从头来，手动匹配的作品保留。
 func sumDiscs(ctx context.Context, tx pgx.Tx, group int64) error {
 	if _, err := tx.Exec(ctx, `
 		DELETE FROM disc_files d USING drive_files f, pending_groups g
@@ -77,7 +89,9 @@ func sumDiscs(ctx context.Context, tx pgx.Tx, group int64) error {
 			SELECT f.id, f.sha1 AS old, coalesce(sum(d.size) FILTER (WHERE d.name LIKE '%.m2ts'), 0) AS size,
 				encode(sha256(convert_to(coalesce(string_agg(d.name || ' ' || d.sha1, ',' ORDER BY d.name, d.file_id), ''), 'UTF8')), 'hex') AS sha1
 			FROM drive_files f LEFT JOIN disc_files d ON d.disc_id = f.id WHERE f.group_id = $1 AND f.disc GROUP BY f.id),
-		stale AS (DELETE FROM file_steps s USING sums WHERE s.file_id = sums.id AND s.step <> 'scan' AND sums.old <> '' AND sums.old <> sums.sha1)
+		stale AS (DELETE FROM file_steps s USING sums WHERE s.file_id = sums.id AND sums.old <> '' AND sums.old <> sums.sha1
+			AND s.step <> 'scan' AND NOT (s.step = 'identify' AND s.status = 'done'
+				AND EXISTS (SELECT FROM file_matches m WHERE m.file_id = s.file_id AND m.source = 'manual')))
 		UPDATE drive_files f SET sha1 = sums.sha1, size = sums.size FROM sums WHERE f.id = sums.id`, group)
 	return err
 }

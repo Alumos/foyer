@@ -143,6 +143,10 @@ const messages: Record<string, string> = {
   need_episode: "每个视频都要填季和集",
   pending_changed: "这些视频已经有变化，请刷新",
   not_found: "已经不存在，请刷新",
+  files_moving: "正在整理，请稍后再试",
+  read_only: "现在是只读模式，不会改动网盘",
+  cannot_undo: "后面还有别的改动，要先撤回后面的",
+  bad_library: "不能放进这个媒体库",
 }
 
 export function identifyError(error: Error) {

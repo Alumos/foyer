@@ -55,6 +55,10 @@ func (s *Service) UpdateCategory(ctx context.Context, id int64, name *string, en
 	if tag.RowsAffected() == 0 {
 		return ErrNotFound
 	}
+	// 等确认的计划里写着旧的名称和分类，重新做。
+	if _, err := s.pool.Exec(ctx, `DELETE FROM organize_runs WHERE kind = 'organize' AND status = 'planned'`); err != nil {
+		return fmt.Errorf("清理整理计划: %w", err)
+	}
 	return nil
 }
 
