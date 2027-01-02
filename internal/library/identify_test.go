@@ -66,6 +66,11 @@ func movie(id int, title string, year int, names ...string) tmdb.Work {
 	return tmdb.Work{Kind: KindMovie, ID: id, Title: title, OriginalTitle: title, Year: year, Names: names, Language: "zh", Genres: []int{28}}
 }
 
+func votes(w tmdb.Work, n int) tmdb.Work {
+	w.Votes = n
+	return w
+}
+
 func series(id int, title string, year int, seasons ...tmdb.Season) tmdb.Work {
 	return tmdb.Work{Kind: KindSeries, ID: id, Title: title, OriginalTitle: title, Year: year, Seasons: seasons, Language: "ja", Genres: []int{genreAnimation}}
 }
@@ -91,6 +96,8 @@ func TestResolve(t *testing.T) {
 	meta := &fakeTMDb{
 		works: []tmdb.Work{
 			movie(1, "无间道", 2002, "Infernal Affairs"), movie(2, "无间道2", 2003), movie(3, "翻拍片", 1990), movie(4, "翻拍片", 2015),
+			votes(movie(30, "有重复", 2010), 900), votes(movie(31, "有重复", 2010), 2), votes(movie(32, "分不开", 2010), 90), votes(movie(33, "分不开", 2010), 20),
+			votes(movie(34, "冷门片", 2012), 0), votes(movie(35, "冷门片名", 2012), 9000),
 			movie(5, "速度与激情 10", 2023), movie(7, "独一无二", 2011),
 			series(1, "同号剧集", 2011, tmdb.Season{Number: 1, Episodes: 10, Year: 2011}),
 			series(20, "长篇动画", 1999, tmdb.Season{Number: 0, Episodes: 5}, tmdb.Season{Number: 1, Episodes: 12, Year: 1999}, tmdb.Season{Number: 2, Episodes: 12, Year: 2001}),
@@ -113,6 +120,9 @@ func TestResolve(t *testing.T) {
 		{"查不到", "没有这部片.2002.mkv", nil, "failed not_found"},
 		{"同名没写年份", "翻拍片.mkv", nil, "failed ambiguous"},
 		{"同名有年份", "翻拍片.2015.mkv", nil, "done rule 4"},
+		{"重复的条目看评分人数", "有重复.2010.mkv", nil, "done rule 30"},
+		{"评分人数差不多", "分不开.2010.mkv", nil, "failed ambiguous"},
+		{"名气大的不顶替更像的", "冷门片.2012.mkv", nil, "done rule 34"},
 		{"编号", "随便什么 {tmdb-2}.mkv", nil, "done id 2"},
 		{"编号和剧集重号时看片名", "同号剧集 {tmdb-1}.mkv", nil, "failed episode"},
 		{"剧集编号", "同号剧集 {tmdb-1}/S01E04.mkv", nil, "done id 1 1 4"},
@@ -317,6 +327,20 @@ func TestIdentify(t *testing.T) {
 	f.must(i.Work(t.Context()))
 	f.expect("02.mkv probe pending", "x1y2.mkv probe pending", "乙片.2002.mkv probe pending", "散放的.mkv identify failed low_score",
 		"甲片.2001.mkv probe pending", "甲片.2001.v2.mkv probe pending", "花絮.mkv identify failed extra", "预告.mkv identify skipped")
+}
+
+// 用户在 115 上删掉“未识别”里的东西后，待处理里也不再有。
+func TestUnmatchedRemoved(t *testing.T) {
+	f := newFixture(t)
+	f.disk.put("10", "1", "认不出")
+	f.disk.put("11", "10", "x1y2.mkv")
+	f.disk.put("20", "1", "z9.mkv")
+	i := f.identified(&fakeTMDb{})
+	f.must(i.Work(t.Context()))
+	delete(f.disk.files, "10")
+	delete(f.disk.files, "11")
+	f.rescan()
+	f.expect("z9.mkv identify failed not_found")
 }
 
 func TestSubtitleOwner(t *testing.T) {

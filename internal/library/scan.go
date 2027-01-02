@@ -313,6 +313,11 @@ func (s *Scanner) advance(ctx context.Context, sc *scan) (after time.Duration, a
 			return 0, false, err
 		}
 		if f == nil {
+			if sc.pass == 1 {
+				if err := s.cleanUnmatched(ctx, sc); err != nil {
+					return 0, false, err
+				}
+			}
 			return s.endPass(ctx, sc)
 		}
 		if time.Now().After(deadline) {
@@ -681,6 +686,44 @@ func settle(ctx context.Context, tx pgx.Tx, group int64, digest string, complete
 		INSERT INTO file_steps (file_id, step) SELECT id, 'identify' FROM drive_files WHERE group_id = $1 AND kind = 'video'
 		ON CONFLICT (file_id, step) DO NOTHING`, group)
 	return err
+}
+
+// cleanUnmatched 清掉已经不在“未识别”里的记录，用户在 115 上删掉或移走后，待处理里就不再出现。
+func (s *Scanner) cleanUnmatched(ctx context.Context, sc *scan) error {
+	var dir string
+	err := s.pool.QueryRow(ctx, `
+		SELECT dir_id FROM media_folders WHERE account_id = $1 AND role = 'unmatched'
+			AND EXISTS (SELECT FROM pending_groups WHERE account_id = $1 AND place = 'unmatched')`, sc.account).Scan(&dir)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("查询未识别目录: %w", err)
+	}
+	files, err := listAll(ctx, s.drive, sc.account, dir)
+	if err != nil {
+		return err
+	}
+	ids := []string{}
+	for _, f := range files {
+		ids = append(ids, f.ID)
+	}
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if err := locked(ctx, tx, sc); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `
+			DELETE FROM drive_files f USING pending_groups g
+			WHERE g.id = f.group_id AND g.account_id = $1 AND g.place = 'unmatched' AND NOT g.drive_id = ANY($2::text[])
+				AND NOT EXISTS (SELECT FROM item_files WHERE file_id = f.id)`, sc.account, ids); err != nil {
+			return fmt.Errorf("清理未识别的记录: %w", err)
+		}
+		if _, err := tx.Exec(ctx, `
+			DELETE FROM pending_groups WHERE account_id = $1 AND place = 'unmatched' AND NOT drive_id = ANY($2::text[])`, sc.account, ids); err != nil {
+			return fmt.Errorf("清理未识别的记录: %w", err)
+		}
+		return nil
+	})
 }
 
 // endPass 在一轮看完后决定是结束，还是过一会再看没传完的。

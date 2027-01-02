@@ -74,6 +74,21 @@ series_anime | 海贼王 (1999)/S01E01.mkv
 series_anime | 赛博朋克：边缘行者 (2022)/S01E01.mkv
 series_anime | 星球大战：幻境 (2021)/S01E01.mkv
 series_western | 恶魔城 (2017)/S01E01.mkv
+series_western | The Transformers (1984)/S01E01.mkv
+series_western | ThunderCats (1985)/S01E01.mkv
+series_western | Teenage Mutant Ninja Turtles (1987)/S01E01.mkv
+series_western | Blue Eye Samurai (2023)/S01E01.mkv
+series_western | Avatar The Last Airbender (2005)/S01E01.mkv
+series_western | Batman The Animated Series (1992)/S01E01.mkv
+series_western | DOTA Dragon's Blood (2021)/S01E01.mkv
+series_western | Tokyo Vice (2022)/S01E01.mkv
+series_western | Pacific Rim The Black (2021)/S01E01.mkv
+series_anime | Terminator Zero (2024)/S01E01.mkv
+series_anime | Scott Pilgrim Takes Off (2023)/S01E01.mkv
+series_western | Blade Runner Black Lotus (2021)/S01E01.mkv
+series_anime | The Animatrix (2003)/S01E01.mkv
+series_anime | Solo Leveling (2024)/S01E01.mkv
+series_anime | Tower of God (2020)/S01E01.mkv
 series_western | 瑞克和莫蒂 (2013)/S01E01.mkv
 series_western | 双城之战 (2021)/S01E01.mkv
 series_western | 辛普森一家 (1989)/S01E01.mkv

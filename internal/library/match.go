@@ -22,6 +22,9 @@ const (
 	rivalGap     = 10
 	minSimilar   = 0.6
 	maxCandidate = 5
+	// 分不清时，评分人数是其他几个的这么多倍，就是正主，其余多半是重复建的条目。
+	dominant = 10
+	minVotes = 5
 )
 
 // scored 是一个候选的得分，不含季集部分。
@@ -79,15 +82,30 @@ func rank(guess Guess, works []tmdb.Work, yearGuessed bool) (out []scored, rival
 		}
 	}
 	slices.SortStableFunc(out, func(a, b scored) int { return cmp.Compare(b.base(), a.base()) })
-	if yearGuessed && len(out) > 0 {
-		for _, w := range works {
-			if w.ID != out[0].work.ID && out[0].title-scoreTitle(guess.Titles, w) < rivalGap {
-				return out, true
-			}
-		}
+	if len(out) == 0 {
 		return out, false
 	}
-	return out, len(out) > 1 && out[0].base()-out[1].base() < rivalGap
+	close := func(w tmdb.Work) bool {
+		title := scoreTitle(guess.Titles, w)
+		if yearGuessed {
+			return out[0].title-title < rivalGap
+		}
+		year, ok := scoreYear(guess.Year, w)
+		return ok && title > 0 && out[0].base()-title-year < rivalGap
+	}
+	// 只在得分并列第一的里面找正主，名气大不能让更像的让位。
+	for n := 0; n < len(out) && out[n].base() == out[0].base(); n++ {
+		best := out[n].work
+		if !slices.ContainsFunc(works, func(w tmdb.Work) bool {
+			return w.ID != best.ID && close(w) && best.Votes < max(dominant*w.Votes, minVotes)
+		}) {
+			if n > 0 {
+				out = slices.Insert(slices.Delete(slices.Clone(out), n, n+1), 0, out[n])
+			}
+			return out, false
+		}
+	}
+	return out, true
 }
 
 var (

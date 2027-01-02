@@ -59,31 +59,28 @@ func init() {
 	}
 }
 
-// region 以原语言为主，出品国家补充。country 是起决定作用的国家，由语言决定时为空。
-func (t Traits) region() (r region, country string) {
+// region 以原语言为主，出品国家补充。
+func (t Traits) region() region {
 	switch t.Language {
 	case "en":
 		for _, c := range t.Countries {
 			if countryRegions[c] == regionWestern {
-				return regionWestern, c
+				return regionWestern
 			}
 		}
 	case "", "xx": // xx 是 TMDb 的“无语言”
 	default:
-		return languageRegions[t.Language], ""
+		return languageRegions[t.Language]
 	}
 	if len(t.Countries) == 0 {
-		return regionOther, ""
+		return regionOther
 	}
-	return countryRegions[t.Countries[0]], t.Countries[0]
+	return countryRegions[t.Countries[0]]
 }
 
 func (t Traits) genre(id int) bool { return slices.Contains(t.Genres, id) }
 
-func (t Traits) in(want region) bool {
-	r, _ := t.region()
-	return r == want
-}
+func (t Traits) in(want region) bool { return t.region() == want }
 
 type categoryRule struct {
 	key   string
@@ -105,8 +102,8 @@ var categoryRules = map[string][]categoryRule{
 	KindSeries: {
 		{"series_donghua", func(t Traits) bool { return t.genre(genreAnimation) && t.in(regionChinese) }},
 		{"series_anime", func(t Traits) bool {
-			_, country := t.region()
-			return t.genre(genreAnimation) && (t.Language == "ja" || country == "JP")
+			// 日美合拍的动画在 TMDb 里原语言常是英语，所以出品国家里有日本就算。韩语的仍归日韩剧。
+			return t.genre(genreAnimation) && (t.Language == "ja" || t.Language != "ko" && slices.Contains(t.Countries, "JP"))
 		}},
 		{"series_docu", func(t Traits) bool { return t.genre(genreDocumentary) || t.Type == "Documentary" }},
 		{"series_variety", func(t Traits) bool {
