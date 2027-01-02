@@ -1,0 +1,27 @@
+/// <reference types="node" />
+import assert from "node:assert/strict"
+import { test } from "node:test"
+
+import { countTasks, taskText, type FileTask } from "./media.ts"
+
+const cases: [Pick<FileTask, "step" | "status" | "reason">, string][] = [
+  [{ step: "scan", status: "pending", reason: "" }, "等待传完"],
+  [{ step: "scan", status: "failed", reason: "incomplete" }, "一直没有传完"],
+  [{ step: "identify", status: "pending", reason: "" }, "等待识别"],
+  [{ step: "probe", status: "running", reason: "" }, "正在探测"],
+  [{ step: "organize", status: "failed", reason: "x" }, "整理失败"],
+  [{ step: "ingest", status: "done", reason: "" }, "已入库"],
+]
+
+for (const [task, text] of cases) {
+  test(`taskText ${text}`, () => assert.equal(taskText(task), text))
+}
+
+test("countTasks 把等待和运行算作进行中", () => {
+  assert.deepEqual(countTasks({ pending: 2, running: 1, failed: 4 }), {
+    all: 7,
+    open: 3,
+    failed: 4,
+    done: 0,
+  })
+})

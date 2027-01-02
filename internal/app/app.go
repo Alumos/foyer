@@ -15,6 +15,7 @@ import (
 	"github.com/Alumos/foyer/internal/database"
 	"github.com/Alumos/foyer/internal/drive"
 	"github.com/Alumos/foyer/internal/jobs"
+	"github.com/Alumos/foyer/internal/library"
 	"github.com/Alumos/foyer/internal/server"
 )
 
@@ -50,8 +51,12 @@ func Run(ctx context.Context, cfg config.Config, log *slog.Logger, version strin
 	}
 	defer listener.Close()
 
-	queue, err := jobs.NewClient(pool, drives, log)
+	scans := library.NewScanner(pool, drives, log)
+	queue, err := jobs.NewClient(pool, drives, scans, log)
 	if err != nil {
+		return err
+	}
+	if err := scans.Recover(ctx); err != nil {
 		return err
 	}
 	// River 的 Start 在 ctx 取消时会立刻中断任务；这里改由下面的 Stop 控制退出。
@@ -61,7 +66,7 @@ func Run(ctx context.Context, cfg config.Config, log *slog.Logger, version strin
 
 	srv := &http.Server{
 		Handler: server.New(server.Options{
-			Pool: pool, Drive: drives, Log: log, Version: version, ServerID: drive.ServerID(key), Web: web,
+			Pool: pool, Drive: drives, Scans: scans, Log: log, Version: version, ServerID: drive.ServerID(key), Web: web,
 		}),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       2 * time.Minute,

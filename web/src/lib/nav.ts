@@ -2,6 +2,7 @@ import {
   HardDriveIcon,
   HouseIcon,
   LibraryIcon,
+  ListChecksIcon,
   SettingsIcon,
   type LucideIcon,
 } from "lucide-react"
@@ -35,11 +36,27 @@ export const nav: NavItem[] = [
         children: [
           { label: "账号", to: "/storage/accounts" },
           { label: "网盘文件", to: "/storage/files" },
+          { label: "媒体目录", to: "/storage/folders" },
         ],
       },
     ],
   },
-  { label: "系统", icon: SettingsIcon, to: "/system" },
+  {
+    label: "任务",
+    icon: ListChecksIcon,
+    children: [{ label: "执行情况", to: "/tasks/status" }],
+  },
+  {
+    label: "系统",
+    icon: SettingsIcon,
+    children: [
+      { label: "常规", to: "/system/general" },
+      {
+        label: "规则",
+        children: [{ label: "分类", to: "/system/libraries" }],
+      },
+    ],
+  },
 ]
 
 // 手机底部常用导航。

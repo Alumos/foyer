@@ -370,3 +370,26 @@ func waitStatus(t *testing.T, s *Service, id, want string) {
 		time.Sleep(time.Millisecond)
 	}
 }
+
+// 后台请求按账号限速，互不影响；取消后立即返回。
+func TestBackgroundPace(t *testing.T) {
+	s := &Service{pace: 50 * time.Millisecond, next: map[int64]time.Time{}}
+	start := time.Now()
+	for range 3 {
+		if err := s.wait(t.Context(), 1); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := time.Since(start); got < 100*time.Millisecond {
+		t.Errorf("三次请求只用了 %s", got)
+	}
+	s.pace = time.Hour
+	if err := s.wait(t.Context(), 2); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Millisecond)
+	defer cancel()
+	if err := s.wait(ctx, 2); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("取消后 %v", err)
+	}
+}

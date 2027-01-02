@@ -90,7 +90,8 @@ func (h *handler) registerFiles(api *http.ServeMux) {
 	api.HandleFunc("POST "+base+"/folder", requireAdmin(h.driveChange(
 		func(in fileChange) bool { return validFileID(in.Parent) && validFileName(in.Name) },
 		func(r *http.Request, id int64, in fileChange) error {
-			return h.drive.Mkdir(r.Context(), id, in.Parent, in.Name)
+			_, err := h.drive.Mkdir(r.Context(), id, in.Parent, in.Name)
+			return err
 		})))
 	api.HandleFunc("POST "+base+"/rename", requireAdmin(h.driveChange(
 		func(in fileChange) bool { return len(in.IDs) == 1 && validFileIDs(in.IDs) && validFileName(in.Name) },

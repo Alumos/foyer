@@ -13,9 +13,13 @@ import (
 	"github.com/riverqueue/river/riverdriver/riverpgxv5"
 
 	"github.com/Alumos/foyer/internal/drive"
+	"github.com/Alumos/foyer/internal/library"
 )
 
-const heartbeatInterval = time.Minute
+const (
+	heartbeatInterval = time.Minute
+	scanQueue         = "scan"
+)
 
 // heartbeatArgs 每分钟走一遍“入队、取出、写库”，用来判断任务队列是否真的在工作。
 type heartbeatArgs struct{}
@@ -56,6 +60,33 @@ func (w *driveCheckWorker) Work(ctx context.Context, _ *river.Job[driveCheckArgs
 	return w.drives.CheckAll(ctx)
 }
 
+// scanArgs 推进一次扫描。扫描的进度和重试都记在 scans 表，这里只负责按时叫醒。
+type scanArgs struct {
+	ID  int64 `json:"id"`
+	Run int   `json:"run"`
+}
+
+func (scanArgs) Kind() string { return "library.scan" }
+
+// InsertOpts 使用单独的队列，扫描再多也不会挤掉心跳和账号检查。
+func (scanArgs) InsertOpts() river.InsertOpts { return river.InsertOpts{Queue: scanQueue} }
+
+type scanWorker struct {
+	river.WorkerDefaults[scanArgs]
+	scans *library.Scanner
+}
+
+// Timeout 比一段工作的时间宽裕：单个目录很大或 115 很慢时也能读完。
+func (w *scanWorker) Timeout(*river.Job[scanArgs]) time.Duration { return 10 * time.Minute }
+
+func (w *scanWorker) Work(ctx context.Context, job *river.Job[scanArgs]) error {
+	after, again, err := w.scans.Work(ctx, job.Args.ID, job.Args.Run)
+	if err == nil && again {
+		return river.JobSnooze(after)
+	}
+	return err
+}
+
 // QueueHealthy 报告最近三个心跳周期内是否有任务跑完。
 func QueueHealthy(ctx context.Context, pool *pgxpool.Pool) (bool, error) {
 	var ok bool
@@ -66,7 +97,8 @@ func QueueHealthy(ctx context.Context, pool *pgxpool.Pool) (bool, error) {
 	return ok, err
 }
 
-func NewClient(pool *pgxpool.Pool, drives *drive.Service, log *slog.Logger) (*river.Client[pgx.Tx], error) {
+// NewClient 创建任务客户端，并让 scans 能安排自己的任务。
+func NewClient(pool *pgxpool.Pool, drives *drive.Service, scans *library.Scanner, log *slog.Logger) (*river.Client[pgx.Tx], error) {
 	workers := river.NewWorkers()
 	if err := river.AddWorkerSafely(workers, &heartbeatWorker{pool: pool}); err != nil {
 		return nil, fmt.Errorf("注册任务: %w", err)
@@ -74,9 +106,12 @@ func NewClient(pool *pgxpool.Pool, drives *drive.Service, log *slog.Logger) (*ri
 	if err := river.AddWorkerSafely(workers, &driveCheckWorker{drives: drives}); err != nil {
 		return nil, fmt.Errorf("注册任务: %w", err)
 	}
-	return river.NewClient(riverpgxv5.New(pool), &river.Config{
+	if err := river.AddWorkerSafely(workers, &scanWorker{scans: scans}); err != nil {
+		return nil, fmt.Errorf("注册任务: %w", err)
+	}
+	client, err := river.NewClient(riverpgxv5.New(pool), &river.Config{
 		Logger:  log,
-		Queues:  map[string]river.QueueConfig{river.QueueDefault: {MaxWorkers: 4}},
+		Queues:  map[string]river.QueueConfig{river.QueueDefault: {MaxWorkers: 4}, scanQueue: {MaxWorkers: 4}},
 		Workers: workers,
 		PeriodicJobs: []*river.PeriodicJob{
 			river.NewPeriodicJob(
@@ -91,4 +126,14 @@ func NewClient(pool *pgxpool.Pool, drives *drive.Service, log *slog.Logger) (*ri
 			),
 		},
 	})
+	if err != nil {
+		return nil, fmt.Errorf("创建任务队列: %w", err)
+	}
+	scans.Enqueue = func(ctx context.Context, tx pgx.Tx, scan int64, run int, at time.Time) error {
+		if _, err := client.InsertTx(ctx, tx, scanArgs{ID: scan, Run: run}, &river.InsertOpts{ScheduledAt: at}); err != nil {
+			return fmt.Errorf("安排扫描: %w", err)
+		}
+		return nil
+	}
+	return client, nil
 }

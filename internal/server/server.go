@@ -22,6 +22,8 @@ type handler struct {
 	pool    *pgxpool.Pool
 	auth    *auth.Service
 	drive   *drive.Service
+	library *library.Service
+	scans   *library.Scanner
 	log     *slog.Logger
 	version string
 }
@@ -30,6 +32,7 @@ type handler struct {
 type Options struct {
 	Pool     *pgxpool.Pool
 	Drive    *drive.Service
+	Scans    *library.Scanner
 	Log      *slog.Logger
 	Version  string
 	ServerID string // Emby 客户端用来认服务器
@@ -37,7 +40,7 @@ type Options struct {
 }
 
 func New(o Options) http.Handler {
-	h := &handler{pool: o.Pool, auth: auth.New(o.Pool), drive: o.Drive, log: o.Log, version: o.Version}
+	h := &handler{pool: o.Pool, auth: auth.New(o.Pool), drive: o.Drive, library: library.New(o.Pool), scans: o.Scans, log: o.Log, version: o.Version}
 
 	// 新接口注册在这里，默认都要登录。
 	api := http.NewServeMux()
@@ -48,6 +51,7 @@ func New(o Options) http.Handler {
 	api.HandleFunc("POST /api/drive/accounts/{id}/check", requireAdmin(h.driveCheck))
 	api.HandleFunc("DELETE /api/drive/accounts/{id}", requireAdmin(h.driveRemove))
 	h.registerFiles(api)
+	h.registerMedia(api)
 	api.HandleFunc("POST /api/drive/logins", requireAdmin(h.driveLoginStart))
 	api.HandleFunc("GET /api/drive/logins/{id}", requireAdmin(h.driveLoginStatus))
 	api.HandleFunc("DELETE /api/drive/logins/{id}", requireAdmin(h.driveLoginCancel))
@@ -63,7 +67,7 @@ func New(o Options) http.Handler {
 	mux.Handle("/api/", h.requireSession(api))
 	mux.Handle("/", spa(o.Web))
 	// Emby 接口只认令牌，不看 Cookie，不需要跨站保护。
-	return emby.New(h.auth, library.New(o.Pool), o.Drive, o.Log, o.ServerID).Wrap(http.NewCrossOriginProtection().Handler(mux))
+	return emby.New(h.auth, h.library, o.Drive, o.Log, o.ServerID).Wrap(http.NewCrossOriginProtection().Handler(mux))
 }
 
 // health 只看 Foyer 能否连上数据库，供容器健康检查使用。

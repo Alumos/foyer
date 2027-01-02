@@ -7,7 +7,9 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Table, TableBody, TableCell, TableRow } from "@/components/ui/table"
 import { systemQuery } from "@/lib/system"
 
-export const Route = createFileRoute("/system")({ component: System })
+export const Route = createFileRoute("/system/general")({
+  component: System,
+})
 
 function System() {
   const { data, isError } = useQuery(systemQuery)
