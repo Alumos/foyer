@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -154,55 +155,69 @@ type Link struct {
 
 // Link 换取直链。userAgent 必须是最终下载者的，可以为空。
 func (c *Client) Link(ctx context.Context, pickCode, userAgent string) (Link, error) {
-	const op = "换取直链"
-	payload, err := json.Marshal(map[string]string{"pickcode": pickCode})
+	links, err := c.Links(ctx, []string{pickCode}, userAgent)
 	if err != nil {
 		return Link{}, err
+	}
+	for _, link := range links {
+		return link, nil
+	}
+	return Link{}, &Error{Op: linkOp, Status: 200, Message: "没有返回地址", kind: ErrNotFound}
+}
+
+const linkOp = "换取直链"
+
+// Links 一次换取多个文件的直链，键是提取码。没有返回地址的不在结果里。
+func (c *Client) Links(ctx context.Context, pickCodes []string, userAgent string) (map[string]Link, error) {
+	payload, err := json.Marshal(map[string]string{"pickcode": strings.Join(pickCodes, ",")})
+	if err != nil {
+		return nil, err
 	}
 	key := newM115Key()
 	var out struct {
 		Data json.RawMessage `json:"data"`
 	}
-	err = c.call(ctx, request{op: op, url: "https://proapi.115.com/app/chrome/downurl", userAgent: &userAgent,
+	err = c.call(ctx, request{op: linkOp, url: "https://proapi.115.com/app/chrome/downurl", userAgent: &userAgent,
 		query: url.Values{"t": {strconv.FormatInt(time.Now().Unix(), 10)}},
 		form:  url.Values{"data": {key.encode(payload)}}}, &out)
 	if err != nil {
-		return Link{}, err
+		return nil, err
 	}
-	notFound := &Error{Op: op, Status: 200, Message: "没有返回地址", kind: ErrNotFound}
+	links := map[string]Link{}
 	var text string
 	if json.Unmarshal(out.Data, &text) != nil || text == "" {
-		return Link{}, notFound
+		return links, nil
 	}
 	plain, err := key.decode(text)
 	if err != nil {
-		return Link{}, fmt.Errorf("115 %s: %w", op, err)
+		return nil, fmt.Errorf("115 %s: %w", linkOp, err)
 	}
 	var files object[map[string]struct {
-		URL object[struct {
+		PickCode string `json:"pick_code"`
+		URL      object[struct {
 			URL string `json:"url"`
 		}] `json:"url"`
 	}]
 	if err := json.Unmarshal(plain, &files); err != nil {
-		return Link{}, fmt.Errorf("115 %s: 解析响应: %w", op, err)
+		return nil, fmt.Errorf("115 %s: 解析响应: %w", linkOp, err)
 	}
 	for _, f := range files.V {
 		if f.URL.V.URL == "" {
-			break
+			continue
 		}
 		u, err := url.Parse(f.URL.V.URL)
 		if err != nil {
-			return Link{}, fmt.Errorf("115 %s: 地址无效", op)
+			return nil, fmt.Errorf("115 %s: 地址无效", linkOp)
 		}
 		// f=3 的地址还要带 115 的 Cookie，302 做不到。
 		if u.Query().Get("f") == "3" {
-			return Link{}, &Error{Op: op, Status: 200, Message: "地址要求携带 Cookie，无法直连"}
+			return nil, &Error{Op: linkOp, Status: 200, Message: "地址要求携带 Cookie，无法直连"}
 		}
 		link := Link{URL: f.URL.V.URL}
 		if t, err := strconv.ParseInt(u.Query().Get("t"), 10, 64); err == nil && t > 0 {
 			link.Expires = time.Unix(t, 0)
 		}
-		return link, nil
+		links[f.PickCode] = link
 	}
-	return Link{}, notFound
+	return links, nil
 }

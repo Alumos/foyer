@@ -154,6 +154,46 @@ func TestLink(t *testing.T) {
 	}
 }
 
+func TestLinks(t *testing.T) {
+	s := newM115Server(t)
+	got, err := fake(func(w http.ResponseWriter, r *http.Request) {
+		key, body := s.open(t, r.FormValue("data"))
+		if string(body) != `{"pickcode":"pc1,pc2,pc3"}` {
+			t.Errorf("请求内容 = %s", body)
+		}
+		fmt.Fprintf(w, `{"state":true,"data":%q}`, s.seal(key, []byte(`{"9":{"pick_code":"pc2","url":{"url":"https://cdn.example/b"}},
+			"8":{"pick_code":"pc1","url":{"url":"https://cdn.example/a"}},"7":{"pick_code":"pc3","url":false}}`)))
+	}).Links(t.Context(), []string{"pc1", "pc2", "pc3"}, "Foyer")
+	if err != nil || len(got) != 2 || got["pc1"].URL != "https://cdn.example/a" || got["pc2"].URL != "https://cdn.example/b" {
+		t.Errorf("得到 %+v, %v", got, err)
+	}
+}
+
+func TestShare(t *testing.T) {
+	share := Share{Code: "sw1", Password: "ab12"}
+	page, err := fake(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		if r.URL.Path != "/share/snap" || q.Get("share_code") != "sw1" || q.Get("receive_code") != "ab12" || q.Get("cid") != "0" {
+			t.Errorf("请求 %s", r.URL)
+		}
+		io.WriteString(w, `{"state":true,"data":{"count":2,"list":[{"cid":"5","n":"文件夹","fc":0},{"fid":"6","cid":"0","n":"a.iso","s":"10","sha":"X","fc":1}]}}`)
+	}).ListShare(t.Context(), share, RootID, 0, 10)
+	if err != nil || page.Total != 2 || len(page.Files) != 2 || !page.Files[0].Dir || page.Files[0].ID != "5" ||
+		page.Files[1].Dir || page.Files[1].ID != "6" || page.Files[1].Size != 10 || page.Files[1].SHA1 != "X" {
+		t.Errorf("得到 %+v, %v", page, err)
+	}
+	err = fake(func(w http.ResponseWriter, r *http.Request) {
+		_ = r.ParseForm()
+		if want := (url.Values{"share_code": {"sw1"}, "receive_code": {"ab12"}, "file_id": {"5,6"}, "cid": {"99"}}); r.URL.Path != "/share/receive" || r.PostForm.Encode() != want.Encode() {
+			t.Errorf("请求 %s %v", r.URL.Path, r.PostForm)
+		}
+		io.WriteString(w, `{"state":true}`)
+	}).ReceiveShare(t.Context(), share, []string{"5", "6"}, "99")
+	if err != nil {
+		t.Error(err)
+	}
+}
+
 func TestErrors(t *testing.T) {
 	for _, c := range []struct {
 		status int

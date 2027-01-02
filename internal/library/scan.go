@@ -238,6 +238,7 @@ type scanFolder struct {
 	group   *int64
 	dir     string
 	folders []string // 在这一组里经过的目录名
+	disc    *string  // 所在原盘的编号，不在原盘里时为空
 }
 
 // Work 看一小段时间。again 为 true 时，过 after 再来一次。
@@ -349,8 +350,8 @@ func (s *Scanner) advance(ctx context.Context, sc *scan) (after time.Duration, a
 func (s *Scanner) nextFolder(ctx context.Context, sc *scan) (*scanFolder, error) {
 	var f scanFolder
 	err := s.pool.QueryRow(ctx, `
-		SELECT id, group_id, dir_id, folders FROM scan_folders WHERE scan_id = $1 AND digest IS NULL ORDER BY id LIMIT 1`, sc.id).
-		Scan(&f.id, &f.group, &f.dir, &f.folders)
+		SELECT id, group_id, dir_id, folders, disc FROM scan_folders WHERE scan_id = $1 AND digest IS NULL ORDER BY id LIMIT 1`, sc.id).
+		Scan(&f.id, &f.group, &f.dir, &f.folders, &f.disc)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -560,22 +561,39 @@ func groupLoose(files []p115.File) map[string][]p115.File {
 }
 
 func recordFolder(ctx context.Context, tx pgx.Tx, sc *scan, f *scanFolder, files []p115.File) error {
+	if f.disc == nil {
+		if err := saveDisc(ctx, tx, sc.account, f, files); err != nil {
+			return err
+		}
+	}
 	var dirs, names []string
 	var media []p115.File
 	for _, file := range files {
-		if file.Dir {
+		switch {
+		case f.disc != nil:
+			// 原盘里只看播放列表和视频，证书、菜单程序和备份都用不到。
+			if file.Dir && discFolder.MatchString(file.Name) {
+				dirs, names = append(dirs, file.ID), append(names, file.Name)
+			} else if !file.Dir && discFile.MatchString(file.Name) {
+				media = append(media, file)
+			}
+		case file.Dir:
 			dirs, names = append(dirs, file.ID), append(names, file.Name)
-		} else if fileKind(file.Name) != "" {
+		case fileKind(file.Name) != "":
 			media = append(media, file)
 		}
 	}
 	if _, err := tx.Exec(ctx, `
-		INSERT INTO scan_folders (scan_id, group_id, dir_id, folders)
-		SELECT $1, $2, d.id, $5::text[] || d.name FROM unnest($3::text[], $4::text[]) AS d (id, name)
-		ON CONFLICT (scan_id, dir_id) DO NOTHING`, sc.id, *f.group, dirs, names, f.folders); err != nil {
+		INSERT INTO scan_folders (scan_id, group_id, dir_id, folders, disc)
+		SELECT $1, $2, d.id, $5::text[] || d.name, $6 FROM unnest($3::text[], $4::text[]) AS d (id, name)
+		ON CONFLICT (scan_id, dir_id) DO NOTHING`, sc.id, *f.group, dirs, names, f.folders, f.disc); err != nil {
 		return err
 	}
-	if err := saveFiles(ctx, tx, sc.account, *f.group, f.folders, media); err != nil {
+	save := saveFiles
+	if f.disc != nil {
+		save = f.saveDiscFiles
+	}
+	if err := save(ctx, tx, sc.account, *f.group, f.folders, media); err != nil {
 		return err
 	}
 	digest, complete := summarize(files)
@@ -598,13 +616,13 @@ func recordFolder(ctx context.Context, tx pgx.Tx, sc *scan, f *scanFolder, files
 	return settle(ctx, tx, *f.group, hex.EncodeToString(sum[:]), complete)
 }
 
-// summarize 算出一批文件的摘要，用来发现变化。只有视频和字幕没传完才需要等。
+// summarize 算出一批文件的摘要，用来发现变化。只有视频、字幕和原盘的播放列表没传完才需要等。
 func summarize(files []p115.File) (digest string, complete bool) {
 	files = slices.SortedFunc(slices.Values(files), func(a, b p115.File) int { return cmp.Compare(a.ID, b.ID) })
 	h, complete := sha256.New(), true
 	for _, f := range files {
 		fmt.Fprintf(h, "%s %q %d %s %t\n", f.ID, f.Name, f.Size, f.SHA1, f.Complete)
-		complete = complete && (f.Dir || f.Complete || fileKind(f.Name) == "")
+		complete = complete && (f.Dir || f.Complete || fileKind(f.Name) == "" && !discFile.MatchString(f.Name))
 	}
 	return hex.EncodeToString(h.Sum(nil)), complete
 }
@@ -628,11 +646,7 @@ func saveFiles(ctx context.Context, tx pgx.Tx, account, group int64, folders []s
 		WHERE s.file_id = f.id AND f.account_id = $1 AND f.file_id = n.file_id AND f.sha1 <> n.sha1`, account, ids, sha1s); err != nil {
 		return err
 	}
-	// 用户从“未识别”移回来的，重新识别。
-	if _, err := tx.Exec(ctx, `
-		DELETE FROM file_steps s USING drive_files f, pending_groups g
-		WHERE s.file_id = f.id AND s.step = 'identify' AND s.status = 'failed' AND f.account_id = $1 AND f.file_id = ANY($2::text[])
-			AND g.id = f.group_id AND g.id <> $3 AND g.place = 'unmatched'`, account, ids, group); err != nil {
+	if err := retryMovedBack(ctx, tx, account, group, ids); err != nil {
 		return err
 	}
 	_, err := tx.Exec(ctx, `
@@ -649,6 +663,15 @@ func saveFiles(ctx context.Context, tx pgx.Tx, account, group int64, folders []s
 	return err
 }
 
+// retryMovedBack 让用户从“未识别”移回来的重新识别。
+func retryMovedBack(ctx context.Context, tx pgx.Tx, account, group int64, ids []string) error {
+	_, err := tx.Exec(ctx, `
+		DELETE FROM file_steps s USING drive_files f, pending_groups g
+		WHERE s.file_id = f.id AND s.step = 'identify' AND s.status = 'failed' AND f.account_id = $1 AND f.file_id = ANY($2::text[])
+			AND g.id = f.group_id AND g.id <> $3 AND g.place = 'unmatched'`, account, ids, group)
+	return err
+}
+
 // settle 在看完一组之后判断它有没有传完，传完的进入识别。
 func settle(ctx context.Context, tx pgx.Tx, group int64, digest string, complete bool) error {
 	// 这一轮没看到的文件已经不在这一组里了。
@@ -656,6 +679,9 @@ func settle(ctx context.Context, tx pgx.Tx, group int64, digest string, complete
 		DELETE FROM drive_files f USING pending_groups g
 		WHERE g.id = $1 AND f.group_id = g.id AND f.seen_at < g.checking_at
 			AND NOT EXISTS (SELECT FROM item_files WHERE file_id = f.id)`, group); err != nil {
+		return err
+	}
+	if err := sumDiscs(ctx, tx, group); err != nil {
 		return err
 	}
 	var settled, waiting bool

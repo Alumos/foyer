@@ -208,7 +208,7 @@ func (i *Identifier) postpone(ctx context.Context, group int64, reason string) e
 
 func (i *Identifier) load(ctx context.Context, group int64) ([]*video, error) {
 	rows, err := i.pool.Query(ctx, `
-		SELECT f.id, f.name, CASE WHEN g.dir THEN g.name || f.folders ELSE f.folders END, s.attempts
+		SELECT f.id, f.name, CASE WHEN f.file_id = g.drive_id THEN '{}' WHEN g.dir THEN g.name || f.folders ELSE f.folders END, f.disc, s.attempts
 		FROM drive_files f JOIN pending_groups g ON g.id = f.group_id JOIN file_steps s ON s.file_id = f.id
 		WHERE g.id = $1 AND s.step = 'identify' AND s.status = 'pending' ORDER BY f.folders, f.name, f.id`, group)
 	if err != nil {
@@ -217,11 +217,17 @@ func (i *Identifier) load(ctx context.Context, group int64) ([]*video, error) {
 	videos, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (*video, error) {
 		v := &video{}
 		var folders []string
-		if err := row.Scan(&v.id, &v.name, &folders, &v.attempts); err != nil {
+		var disc bool
+		if err := row.Scan(&v.id, &v.name, &folders, &disc, &v.attempts); err != nil {
 			return nil, err
 		}
 		v.path = strings.Join(append(slices.Clone(folders), v.name), "/")
-		v.parsed = Parse(folders, v.name)
+		if disc {
+			// 一套原盘是文件夹，片名在文件夹上。
+			v.parsed = Parse(append(folders, v.name), "")
+		} else {
+			v.parsed = Parse(folders, v.name)
+		}
 		v.season, v.episode, v.episodeEnd = v.parsed.Season, v.parsed.Episode, v.parsed.EpisodeEnd
 		return v, nil
 	})

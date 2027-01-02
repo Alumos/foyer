@@ -45,6 +45,7 @@ type Client interface {
 	Space(ctx context.Context) (p115.Space, error)
 	List(ctx context.Context, dir string, offset, limit int) (p115.Page, error)
 	Link(ctx context.Context, pickCode, userAgent string) (p115.Link, error)
+	Links(ctx context.Context, pickCodes []string, userAgent string) (map[string]p115.Link, error)
 	Mkdir(ctx context.Context, parent, name string) (string, error)
 	Rename(ctx context.Context, fileID, name string) error
 	Move(ctx context.Context, fileIDs []string, parent string) error

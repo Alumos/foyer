@@ -62,6 +62,20 @@ func (s *Service) Link(ctx context.Context, account int64, pickCode, userAgent s
 	}
 }
 
+// BackgroundLinks 供后台任务换取直链，键是提取码，不缓存：按账号限速，风控暂停期内返回 ErrPaused。
+func (s *Service) BackgroundLinks(ctx context.Context, id int64, pickCodes []string, userAgent string) (map[string]p115.Link, error) {
+	if err := s.wait(ctx, id); err != nil {
+		return nil, err
+	}
+	se, err := s.connect(ctx, id, true)
+	if err != nil {
+		return nil, err
+	}
+	links, err := se.Links(ctx, pickCodes, userAgent)
+	s.record(ctx, se, err)
+	return links, err
+}
+
 func (s *Service) cached(key linkKey) (string, bool) {
 	s.linkMu.Lock()
 	defer s.linkMu.Unlock()

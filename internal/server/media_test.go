@@ -39,6 +39,9 @@ func (d *mediaDrive) BackgroundMkdir(ctx context.Context, account int64, parent,
 	return d.Mkdir(ctx, account, parent, name)
 }
 func (d *mediaDrive) BackgroundMove(context.Context, int64, []string, string) error { return nil }
+func (d *mediaDrive) BackgroundLinks(context.Context, int64, []string, string) (map[string]p115.Link, error) {
+	return nil, nil
+}
 
 func TestMedia(t *testing.T) {
 	pool, log := dbtest.Open(t), slog.New(slog.DiscardHandler)
@@ -47,11 +50,12 @@ func TestMedia(t *testing.T) {
 		t.Fatal(err)
 	}
 	scans := library.NewScanner(pool, &mediaDrive{}, log)
+	inspect := library.NewInspector(pool, &mediaDrive{}, nil, log)
 	scans.Enqueue = func(context.Context, pgx.Tx, int64, int, time.Time) error { return nil }
 	if _, err := pool.Exec(t.Context(), `INSERT INTO drive_accounts (user_id, name, app, credentials, status) VALUES ('1', 'n', 'tv', '', 'ok')`); err != nil {
 		t.Fatal(err)
 	}
-	h := New(Options{Pool: pool, Drive: drives, Scans: scans, Log: log, Web: fstest.MapFS{"index.html": {}}})
+	h := New(Options{Pool: pool, Drive: drives, Scans: scans, Inspect: inspect, Log: log, Web: fstest.MapFS{"index.html": {}}})
 	b := newBrowser(t, h, "192.0.2.1")
 	expect(t, b.do("GET", "/api/scans", nil), http.StatusUnauthorized, "setup_required")
 	b.do("POST", "/api/setup", credentials{Name: "admin", Password: "long enough"})
@@ -82,6 +86,8 @@ func TestMedia(t *testing.T) {
 		{"POST", "/api/scans/1/resume", nil, http.StatusNoContent, ""},
 		{"POST", "/api/scans/1/resume", nil, http.StatusConflict, "scan_stale"},
 		{"POST", "/api/scans/9/resume", nil, http.StatusNotFound, "not_found"},
+		{"POST", account + "/probe/resume", nil, http.StatusNoContent, ""},
+		{"POST", "/api/drive/accounts/9/probe/resume", nil, http.StatusNotFound, "not_found"},
 		{"GET", "/api/tasks/files?status=x", nil, http.StatusUnprocessableEntity, "invalid_status"},
 	} {
 		w := b.do(c.method, c.path, c.in)
@@ -92,10 +98,11 @@ func TestMedia(t *testing.T) {
 		}
 	}
 	for path, want := range map[string]string{
-		"/api/media/folders": `"role":"library","dirId":"8","path":"目录8","custom":true`,
-		"/api/libraries":     `"name":"动画","enabled":false`,
-		"/api/scans":         `"status":"queued"`,
-		"/api/tasks/files":   `{"files":[],"counts":{}}`,
+		"/api/media/folders":  `"role":"library","dirId":"8","path":"目录8","custom":true`,
+		"/api/libraries":      `"name":"动画","enabled":false`,
+		"/api/scans":          `"status":"queued"`,
+		"/api/probes/stopped": `[]`,
+		"/api/tasks/files":    `{"files":[],"counts":{}}`,
 	} {
 		if got := b.do("GET", path, nil).Body.String(); !strings.Contains(got, want) {
 			t.Errorf("%s 得到 %s，应包含 %s", path, got, want)

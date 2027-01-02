@@ -7,11 +7,14 @@ export GOFLAGS ?= -modcacherw
 export npm_config_cache ?= $(MAIN_DIR)/.dev/npm
 export FOYER_POSTGRES_CACHE ?= $(MAIN_DIR)/.dev/postgres/cache
 
+# ffprobe 从源码编译，也由所有工作树共用。
+export FOYER_FFPROBE ?= $(MAIN_DIR)/.dev/ffprobe/ffprobe
+
 GO_PACKAGES := ./cmd/... ./internal/... ./tools/... ./web github.com/Alumos/foyer/p115client-go/...
 
 .PHONY: dev web build test check progress p115 test-movies classify
 
-dev: web/node_modules
+dev: web/node_modules $(FOYER_FFPROBE)
 	go run ./tools/dev
 
 web: web/node_modules
@@ -20,7 +23,7 @@ web: web/node_modules
 build: web
 	go build -o .dev/bin/foyer ./cmd/foyer
 
-test: web/node_modules
+test: web/node_modules $(FOYER_FFPROBE)
 	go test $(GO_PACKAGES)
 	npm --prefix web test
 
@@ -44,6 +47,9 @@ test-movies:
 # 用 TMDb 真实资料核对匹配和分类规则，要先在网页里填好 TMDb 密钥。AI=1 时改为核对 AI 识别。
 classify:
 	go run ./tools/classify
+
+$(FOYER_FFPROBE): tools/ffprobe/build.sh
+	$< $(@D) $@
 
 web/node_modules: web/package-lock.json
 	npm --prefix web ci

@@ -14,6 +14,11 @@ const cases: [Pick<FileTask, "step" | "status" | "reason">, string][] = [
   ],
   [{ step: "identify", status: "skipped", reason: "" }, "花絮，和正片一起整理"],
   [{ step: "probe", status: "running", reason: "" }, "正在探测"],
+  [{ step: "probe", status: "pending", reason: "blocked" }, "触发风控，已停止"],
+  [
+    { step: "probe", status: "failed", reason: "unreadable" },
+    "读不出影片信息",
+  ],
   [{ step: "organize", status: "failed", reason: "x" }, "整理失败"],
   [{ step: "ingest", status: "done", reason: "" }, "已入库"],
 ]
