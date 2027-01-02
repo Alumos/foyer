@@ -15,7 +15,7 @@ function Films() {
   const [tab, setTab] = useState("plans")
 
   return (
-    <Tabs value={tab} onValueChange={setTab} className="gap-4">
+    <Tabs value={tab} onValueChange={setTab} className="gap-1.5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <TabsList className="max-xl:h-11!">
           <TabsTrigger value="plans">待整理</TabsTrigger>

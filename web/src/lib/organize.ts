@@ -185,15 +185,14 @@ export function subtitleTail(name: string) {
   return tail ? tail[0] : ` ${name}`
 }
 
-/** 除了视频，还有什么一起移走。 */
+/** 一共要整理什么。 */
 export function planSummary(
   plan: Pick<Planned, "work" | "videos" | "subtitles" | "extras" | "others">
 ) {
   return [
-    plan.videos > 1 &&
-      (plan.work.kind === "series"
-        ? `${plan.videos} 个视频`
-        : `${plan.videos} 个版本`),
+    plan.work.kind === "movie" && plan.videos > 1
+      ? `${plan.videos} 个版本`
+      : `${plan.videos} 个视频`,
     plan.subtitles > 0 && `${plan.subtitles} 条字幕`,
     plan.extras > 0 && `${plan.extras} 个花絮`,
     plan.others > 0 && `${plan.others} 个其他文件`,

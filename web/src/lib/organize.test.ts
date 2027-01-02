@@ -45,7 +45,7 @@ test("planSummary", () => {
   assert.equal(planSummary(plan), "200 个视频 · 2 条字幕 · 1 个其他文件")
   assert.equal(
     planSummary({ ...plan, work: { ...work, kind: "movie" }, videos: 1 }),
-    "2 条字幕 · 1 个其他文件"
+    "1 个视频 · 2 条字幕 · 1 个其他文件"
   )
 })
 

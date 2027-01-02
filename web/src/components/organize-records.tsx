@@ -8,7 +8,6 @@ import { Pager } from "@/components/pager"
 import { Poster } from "@/components/poster"
 import { ServiceDown } from "@/components/service-down"
 import { Button } from "@/components/ui/button"
-import { Card, CardContent } from "@/components/ui/card"
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -66,15 +65,11 @@ export function OrganizeRecords() {
 
   return (
     <div className="flex flex-col gap-4">
-      <Card className="py-1">
-        <CardContent>
-          <ul className="flex flex-col divide-y">
-            {data.items.map((record) => (
-              <RecordRow key={record.runs[0]} record={record} />
-            ))}
-          </ul>
-        </CardContent>
-      </Card>
+      <ul className="mt-2.5 flex flex-col divide-y border-t">
+        {data.items.map((record) => (
+          <RecordRow key={record.runs[0]} record={record} />
+        ))}
+      </ul>
       <Pager
         page={page}
         total={data.total}
@@ -102,8 +97,8 @@ function RecordRow({ record }: { record: OrganizeRecord }) {
   )
 
   return (
-    <li className="flex items-center gap-3 py-3">
-      <Poster name={record.work.poster} className="w-14 shadow-sm" />
+    <li className="flex items-center gap-3.5 py-3.5 md:gap-5">
+      <Poster name={record.work.poster} className="w-14 rounded-lg" />
       <div className="min-w-0 flex-1">
         <WorkTitle work={record.work} className="text-base md:text-base" />
         <p className={cn("mt-0.5", failed && "text-destructive")}>

@@ -14,7 +14,6 @@ import { Poster } from "@/components/poster"
 import { ServiceDown } from "@/components/service-down"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { Card, CardContent } from "@/components/ui/card"
 import { Checkbox } from "@/components/ui/checkbox"
 import {
   Collapsible,
@@ -102,9 +101,10 @@ export function OrganizePlans() {
   }
 
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex flex-col">
       {data.ready.length > 0 && (
-        <div className="flex flex-wrap items-center gap-3 pl-3 md:pl-4">
+        // 紧贴页头固定住，翻到哪里都能整理。
+        <div className="sticky top-14 z-10 flex flex-wrap items-center gap-3 border-b bg-background py-2.5">
           <Label className="max-xl:min-h-11">
             <Checkbox
               checked={picked.length === data.ready.length}
@@ -128,10 +128,10 @@ export function OrganizePlans() {
           </SubmitButton>
         </div>
       )}
-      <ul className="flex flex-col gap-4">
+      <ul className="flex flex-col divide-y">
         {data.items.map((plan) => (
           <li key={`${plan.accountId}-${plan.work.id}`}>
-            <PlanCard
+            <PlanRow
               plan={plan}
               picked={!plan.runs.some((id) => skipped.has(id))}
               onPick={(on) => toggle([plan.runs], on)}
@@ -139,6 +139,7 @@ export function OrganizePlans() {
           </li>
         ))}
       </ul>
+      <div className="h-4" />
       <Pager
         page={page}
         total={data.total}
@@ -149,7 +150,7 @@ export function OrganizePlans() {
   )
 }
 
-function PlanCard({
+function PlanRow({
   plan,
   picked,
   onPick,
@@ -181,26 +182,36 @@ function PlanCard({
   const error = move.error ?? videos.error
 
   return (
-    <Card className="max-md:[--card-spacing:--spacing(3)]">
+    <>
       <Collapsible
         open={open}
         onOpenChange={setOpen}
-        render={<CardContent />}
-        className="grid grid-cols-[auto_auto_minmax(0,1fr)] gap-x-3 md:gap-x-4"
+        className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3.5 py-3.5 md:gap-x-5 md:py-5"
       >
-        <Checkbox
-          aria-label={title}
-          className="mt-1"
-          checked={waiting && picked}
-          disabled={!waiting}
-          onCheckedChange={onPick}
-        />
-        <Poster
-          name={plan.work.poster}
-          className="w-16 self-start rounded-lg shadow-sm md:w-28"
-        />
-        {/* 片名对齐海报顶边，操作对齐海报底边。 */}
-        <div className="flex min-w-0 flex-col gap-2 md:gap-3">
+        {/* 点海报就能选，没选的变淡。 */}
+        <label
+          className={cn(
+            "relative self-start md:row-span-2",
+            waiting && "cursor-pointer"
+          )}
+        >
+          <Poster
+            name={plan.work.poster}
+            className={cn(
+              "w-16 rounded-lg transition-opacity md:w-28",
+              waiting && !picked && "opacity-40"
+            )}
+          />
+          {waiting && (
+            <Checkbox
+              aria-label={title}
+              className="absolute top-1.5 left-1.5 size-4.5 border-foreground/30 bg-background shadow-sm md:top-2 md:left-2 dark:bg-background"
+              checked={picked}
+              onCheckedChange={onPick}
+            />
+          )}
+        </label>
+        <div className="flex min-w-0 flex-col justify-between gap-2.5 md:justify-start md:gap-3">
           <div>
             <WorkTitle
               work={plan.work}
@@ -210,12 +221,7 @@ function PlanCard({
               {planSummary(plan)}
             </p>
           </div>
-          <ChangeList
-            changes={plan.changes.slice(0, 1)}
-            className="max-md:hidden"
-          />
-          {error && <FieldError>{identifyError(error)}</FieldError>}
-          <div className="mt-auto flex min-w-0 items-center gap-1.5 md:gap-2">
+          <div className="flex min-w-0 items-center gap-1.5">
             {waiting ? (
               <>
                 <Select
@@ -251,7 +257,7 @@ function PlanCard({
                 <SubmitButton
                   variant="outline"
                   size="sm"
-                  className={cn("text-xs font-normal max-md:px-2", touchArea)}
+                  className={cn("text-xs font-normal", touchArea)}
                   mutation={videos}
                   onClick={() => videos.mutate()}
                 >
@@ -259,7 +265,7 @@ function PlanCard({
                 </SubmitButton>
               </>
             ) : (
-              <span className="flex h-7 items-center gap-1.5 text-xs text-muted-foreground">
+              <span className="mr-1.5 flex h-7 items-center gap-1.5 text-xs text-muted-foreground">
                 {plan.status === "running" && <Spinner />}
                 {plan.status === "running" ? "正在整理" : "等待整理"}
               </span>
@@ -267,11 +273,11 @@ function PlanCard({
             <CollapsibleTrigger
               render={
                 <Button
-                  variant="ghost"
+                  variant="outline"
                   size="sm"
-                  aria-label={`${title}，全部 ${count} 个文件`}
+                  aria-label={`${title}，${count} 个文件`}
                   className={cn(
-                    "-mr-1.5 ml-auto text-xs font-normal text-muted-foreground max-md:px-1.5",
+                    "text-xs font-normal max-md:px-1.5",
                     // 宽屏上唯一的文件已经露出来了，不用展开。
                     count === 1 && !plan.trash && "md:hidden",
                     touchArea
@@ -279,17 +285,30 @@ function PlanCard({
                 />
               }
             >
-              <span className="max-md:hidden">全部 {count} 个文件</span>
+              <span className="max-md:hidden">{count} 个文件</span>
               <ChevronDownIcon
                 data-icon="inline-end"
-                className={cn("transition-transform", open && "rotate-180")}
+                className={cn(
+                  "text-muted-foreground transition-transform",
+                  open && "rotate-180"
+                )}
               />
             </CollapsibleTrigger>
           </div>
+          {error && <FieldError>{identifyError(error)}</FieldError>}
         </div>
-        <CollapsibleContent className="pt-3 max-md:col-span-full md:col-start-3">
-          <PlanChanges plan={plan} count={count} />
-        </CollapsibleContent>
+        {/* 手机上展开才显示，宽屏先露出第一个文件。 */}
+        <div
+          className={cn(
+            "mt-3 min-w-0 rounded-lg bg-muted/60 px-3 max-md:col-span-full md:col-start-2",
+            !open && "max-md:hidden"
+          )}
+        >
+          <ChangeList changes={plan.changes.slice(0, 1)} />
+          <CollapsibleContent>
+            <PlanChanges plan={plan} count={count} />
+          </CollapsibleContent>
+        </div>
       </Collapsible>
       {matching && (
         <MatchDialog
@@ -305,60 +324,47 @@ function PlanCard({
           onClose={() => setMatching(undefined)}
         />
       )}
-    </Card>
+    </>
   )
 }
 
 /** 一个文件的原名和新名。新名是主要内容；字幕和视频同名，只写不同的结尾。 */
-function ChangeList({
-  changes,
-  className,
-}: {
-  changes: Change[]
-  className?: string
-}) {
-  return (
-    <ul className={cn("flex flex-col divide-y", className)}>
-      {changes.map((change, index) => {
-        const subtitle = change.kind === "subtitle" || change.kind === "inner"
-        return (
-          <li
-            key={`${change.fileId}-${index}`}
-            className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-2 gap-y-1.5 py-2.5 wrap-anywhere first:pt-0 last:pb-0"
-          >
-            <Badge
-              variant="outline"
-              className={cn(tag, "text-muted-foreground")}
-            >
-              原名
-            </Badge>
-            <span className="text-xs leading-5 text-muted-foreground">
-              {change.from}
+function ChangeList({ changes }: { changes: Change[] }) {
+  return changes.map((change, index) => {
+    const subtitle = change.kind === "subtitle" || change.kind === "inner"
+    return (
+      <div
+        key={`${change.fileId}-${index}`}
+        className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-2.5 gap-y-1.5 py-2.5 wrap-anywhere"
+      >
+        <Badge variant="outline" className={cn(tag, "text-muted-foreground")}>
+          原名
+        </Badge>
+        <span className="text-xs leading-5 text-muted-foreground">
+          {change.from}
+        </span>
+        <Badge className={tag}>新名</Badge>
+        <span
+          className={cn(
+            "leading-5 font-medium",
+            subtitle && "text-xs leading-5"
+          )}
+        >
+          {(subtitle || change.folder) && (
+            <span className="font-normal text-muted-foreground">
+              {subtitle ? "与视频同名" : `${change.folder} / `}
             </span>
-            <Badge className={tag}>新名</Badge>
-            <span
-              className={cn(
-                "leading-5 font-medium",
-                subtitle && "text-xs leading-5"
-              )}
-            >
-              {(subtitle || change.folder) && (
-                <span className="font-normal text-muted-foreground">
-                  {subtitle ? "与视频同名" : `${change.folder} / `}
-                </span>
-              )}
-              {subtitle ? subtitleTail(change.to) : change.to}
-            </span>
-          </li>
-        )
-      })}
-    </ul>
-  )
+          )}
+          {subtitle ? subtitleTail(change.to) : change.to}
+        </span>
+      </div>
+    )
+  })
 }
 
 const tag = "rounded-md px-1.5 text-[0.7rem]"
 
-/** 展开后的全部改动。一部剧可能有几百集，超出随卡片带来的几个时再分页读。 */
+/** 第一个以外的改动。一部剧可能有几百集，超出随列表带来的几个时再分页读。 */
 function PlanChanges({ plan, count }: { plan: Planned; count: number }) {
   const complete = count <= plan.changes.length
   const list = useInfiniteQuery({
@@ -369,28 +375,28 @@ function PlanChanges({ plan, count }: { plan: Planned; count: number }) {
     ? plan.changes
     : list.data?.pages.flatMap((page) => page.changes)
 
-  if (list.isError) return <FieldError>{identifyError(list.error)}</FieldError>
-  if (!changes) return <Skeleton className="h-24" />
+  if (list.isError) {
+    return <FieldError className="pb-3">{identifyError(list.error)}</FieldError>
+  }
+  if (!changes) return <Skeleton className="mb-3 h-24" />
   return (
-    <div className="flex flex-col gap-3">
-      {/* 宽屏上第一个文件一直露在上面，这里不重复。 */}
-      <ChangeList
-        changes={changes}
-        className="border-t max-md:pt-2.5 md:*:first:hidden"
-      />
+    <div className="flex flex-col divide-y *:first:border-t">
+      <ChangeList changes={changes.slice(1)} />
       {list.hasNextPage && (
-        <Button
-          variant="outline"
-          className="self-center max-xl:h-11"
-          disabled={list.isFetchingNextPage}
-          onClick={() => void list.fetchNextPage()}
-        >
-          {list.isFetchingNextPage && <Spinner data-icon="inline-start" />}
-          加载更多
-        </Button>
+        <div className="flex justify-center py-2.5">
+          <Button
+            variant="outline"
+            className="max-xl:h-11"
+            disabled={list.isFetchingNextPage}
+            onClick={() => void list.fetchNextPage()}
+          >
+            {list.isFetchingNextPage && <Spinner data-icon="inline-start" />}
+            加载更多
+          </Button>
+        </div>
       )}
       {plan.trash && (
-        <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
+        <p className="flex items-center gap-1.5 py-2.5 text-xs text-muted-foreground">
           <Trash2Icon className="size-3.5" />
           原文件夹移到 115 回收站
         </p>
