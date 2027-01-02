@@ -113,7 +113,8 @@ func reverse(ctx context.Context, tx pgx.Tx, r organizeRun) (Plan, int64, error)
 // settleUndo 把撤回的文件放回待整理，并记为已撤回，不再自动整理。
 func settleUndo(ctx context.Context, tx pgx.Tx, r *organizeRun, a *arrival, ids []int64) error {
 	// 原来是文件夹的，组就是那个文件夹；散放的和整个是一套原盘的，组是视频自己。
-	first := r.Plan.Moves[slices.IndexFunc(r.Plan.Moves, func(m Move) bool { return m.Kind == "video" || m.Kind == "disc" })]
+	// 撤回途中影片被用户删掉时，以剩下的第一个文件为准。
+	first := r.Plan.Moves[max(0, slices.IndexFunc(r.Plan.Moves, func(m Move) bool { return m.Kind == "video" || m.Kind == "disc" }))]
 	drive, name, dir := first.DriveID, first.ToName, first.Kind == "disc"
 	if path := r.Plan.Targets[first.To].Path; len(path) > 0 {
 		drive, name, dir = a.dirs[first.To][1], path[0], true

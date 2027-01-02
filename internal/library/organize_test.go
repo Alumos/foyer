@@ -210,6 +210,32 @@ func TestOrganizeResumes(t *testing.T) {
 	}
 }
 
+// 撤回到一半，影片被用户在 115 里删掉了：把剩下的做完，不能一直占着账号。
+func TestUndoWithoutVideo(t *testing.T) {
+	o := newOrganizeFixture(t, putFilm, movie(1, "甲片", 2001))
+	o.organize()
+	o.confirm()
+	o.disk.moveErr = errors.New("断线")
+	o.must(o.Undo(t.Context(), o.runs("done")...))
+	o.organize()
+	o.disk.moveErr = nil
+	for _, f := range o.disk.files {
+		if f.Dir && f.Name == "甲片 2001 压制" {
+			sub := o.disk.files["12"]
+			sub.ParentID = f.ID
+			o.disk.files["12"] = sub
+		}
+	}
+	o.disk.remove("11")
+	o.exec(`UPDATE organize_runs SET next_at = NULL`)
+	o.organize()
+	if got := o.runs("running"); len(got) > 0 {
+		t.Errorf("还在执行 %v", got)
+	}
+	o.wantTree("Foyer 待整理", "甲片 2001 压制/Extras/预告.mkv", "甲片 2001 压制/别的名字.cht.srt", "甲片 2001 压制/原声.flac", "甲片 2001 压制/甲片.2001.chs.srt")
+	o.must(o.Start(t.Context(), o.account))
+}
+
 // 风控时停下账号，点继续后接着做；一直出错的算失败，留在待整理。
 func TestOrganizeStops(t *testing.T) {
 	o := newOrganizeFixture(t, putFilm, movie(1, "甲片", 2001))
