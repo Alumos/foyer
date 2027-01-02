@@ -23,7 +23,7 @@ const (
 
 var (
 	folderRoles  = []string{library.RolePending, library.RoleLibrary, library.RoleUnmatched}
-	taskStatuses = []string{"", "pending", "running", "done", "failed"}
+	taskStatuses = []string{"", "open", "done", "failed"}
 )
 
 // registerMedia 注册媒体目录、媒体库分类、扫描和任务接口，只给管理员用。

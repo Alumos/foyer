@@ -9,9 +9,8 @@ import {
   useMutation,
   type UseMutationResult,
 } from "@tanstack/react-query"
-import { FolderIcon } from "lucide-react"
 
-import { FolderPath } from "@/components/folder-path"
+import { FolderBrowser } from "@/components/folder-browser"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -37,14 +36,13 @@ import {
   InputGroupInput,
   InputGroupText,
 } from "@/components/ui/input-group"
-import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { changeFiles, fileError, filesQuery, type DriveFile } from "@/lib/files"
 import { splitName } from "@/lib/format"
 
 type DialogProps = { account: number; onClose: () => void; onDone: () => void }
 
-function SubmitButton({
+export function SubmitButton({
   mutation,
   children,
   ...props
@@ -144,11 +142,8 @@ export function MoveDialog({
       changeFiles(account, "move", { ids: files.map(({ id }) => id), parent }),
     onSuccess: onDone,
   })
-  const moving = new Set(files.map(({ id }) => id))
   // 不能移进正在移动的文件夹。
-  const folders = list.data?.pages
-    .flatMap((page) => page.files)
-    .filter((file) => file.dir && !moving.has(file.id))
+  const moving = new Set(files.map(({ id }) => id))
   const error = move.error ?? list.error
 
   return (
@@ -157,36 +152,12 @@ export function MoveDialog({
         <DialogHeader>
           <DialogTitle>移动 {files.length} 项到</DialogTitle>
         </DialogHeader>
-        <FolderPath
-          path={list.data?.pages[0].path ?? []}
-          onOpen={(id) => setTarget(id)}
+        <FolderBrowser
+          account={account}
+          dir={target}
+          hidden={moving}
+          onOpen={setTarget}
         />
-        <div className="flex h-72 flex-col overflow-y-auto rounded-lg border p-1">
-          {!folders
-            ? !list.isError && <Skeleton className="h-9 w-full" />
-            : folders.map(({ id, name }) => (
-                <Button
-                  key={id}
-                  variant="ghost"
-                  className="h-9 shrink-0 justify-start max-xl:h-11"
-                  onClick={() => setTarget(id)}
-                >
-                  <FolderIcon data-icon="inline-start" />
-                  <span className="truncate">{name}</span>
-                </Button>
-              ))}
-          {/* 目录排在文件前面，最后一项还是目录时后面可能还有。 */}
-          {list.hasNextPage && list.data?.pages.at(-1)?.files.at(-1)?.dir && (
-            <Button
-              variant="ghost"
-              className="h-9 shrink-0 max-xl:h-11"
-              disabled={list.isFetchingNextPage}
-              onClick={() => void list.fetchNextPage()}
-            >
-              更多
-            </Button>
-          )}
-        </div>
         {error && <FieldError>{fileError(error)}</FieldError>}
         <DialogFooter>
           <SubmitButton

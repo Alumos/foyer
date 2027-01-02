@@ -201,6 +201,11 @@ func TestScan(t *testing.T) {
 		t.Fatalf("第二轮 %+v", sc)
 	}
 	f.expect("a.mkv scan pending", "b.mkv scan pending", "c.mkv identify pending")
+	for status, want := range map[string]int{"open": 3, "done": 0, "failed": 0} {
+		if tasks, err := f.FileTasks(t.Context(), status, 0, 10); err != nil || len(tasks.Files) != want || tasks.Counts["pending"] != 3 {
+			t.Errorf("筛选 %s: %+v，%v", status, tasks, err)
+		}
+	}
 
 	f.later(settleAfter)
 	if sc, _ = f.work(); sc.Status != "done" || sc.FinishedAt == nil {

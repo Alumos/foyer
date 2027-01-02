@@ -69,15 +69,14 @@ const currentStep = `
 	FROM drive_files f
 	LEFT JOIN pending_groups g ON g.id = f.group_id
 	CROSS JOIN LATERAL (
-		SELECT step, status, reason, updated_at,
-			array_position(ARRAY['scan', 'identify', 'probe', 'organize', 'scrape', 'translate', 'ingest'], step) AS n
+		SELECT step, status, reason, updated_at
 		FROM file_steps WHERE file_id = f.id
 		ORDER BY status = 'done', CASE WHEN status = 'done' THEN -1 ELSE 1 END *
 			array_position(ARRAY['scan', 'identify', 'probe', 'organize', 'scrape', 'translate', 'ingest'], step) LIMIT 1
 	) c
 	CROSS JOIN LATERAL (SELECT g.id IS NOT NULL AND g.settled_at IS NULL AND c.step <> 'scan' AS waiting) w`
 
-// FileTasks 列出视频的处理情况，最近有进展的在前。status 为空时不筛选。
+// FileTasks 列出视频的处理情况，最近有进展的在前。status 为 open 时是还没结束的，为空时不筛选。
 func (s *Scanner) FileTasks(ctx context.Context, status string, offset, limit int) (FileTasks, error) {
 	out := FileTasks{Counts: map[string]int{}}
 	rows, err := s.pool.Query(ctx, `SELECT status, count(*) FROM (`+currentStep+`) t GROUP BY status`)
@@ -90,7 +89,7 @@ func (s *Scanner) FileTasks(ctx context.Context, status string, offset, limit in
 		return out, fmt.Errorf("查询文件步骤: %w", err)
 	}
 	rows, err = s.pool.Query(ctx, `
-		SELECT * FROM (`+currentStep+`) t WHERE $1 = '' OR status = $1
+		SELECT * FROM (`+currentStep+`) t WHERE $1 = '' OR status = $1 OR $1 = 'open' AND status IN ('pending', 'running')
 		ORDER BY updated_at DESC, id DESC OFFSET $2 LIMIT $3`, status, offset, limit)
 	if err != nil {
 		return out, fmt.Errorf("查询文件步骤: %w", err)
