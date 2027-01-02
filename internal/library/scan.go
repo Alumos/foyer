@@ -21,8 +21,8 @@ import (
 )
 
 const (
-	// 一组文件这么久没有变化才算传完。
-	settleAfter = 5 * time.Minute
+	// 一组文件这么久没有变化才算传完。影片多是秒传或转存，要防的是文件夹里的文件陆续到齐。
+	settleAfter = time.Minute
 	// 一直没传完的，越等越久才看一次，到 stuckAfter 就不再等。
 	maxRecheck = time.Hour
 	stuckAfter = 24 * time.Hour
