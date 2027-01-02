@@ -19,12 +19,8 @@ ARG TARGETOS TARGETARCH VERSION=dev
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
     go build -trimpath -ldflags "-s -w -X main.version=$VERSION" -o /foyer ./cmd/foyer && mkdir /data
 
-# 在构建机上用 zig 交叉编译，不需要模拟器。
-FROM --platform=$BUILDPLATFORM alpine:3.24 AS ffprobe
-RUN apk add --no-cache curl make xz zig
-COPY tools/ffprobe/build.sh /
-ARG TARGETARCH
-RUN /build.sh /work /ffprobe $TARGETARCH && rm -rf /work
+# 编译好的 ffprobe，来自 tools/ffprobe。
+FROM ghcr.io/alumos/foyer-ffprobe:9.1-0a8d47048eed AS ffprobe
 
 FROM gcr.io/distroless/static-debian13:nonroot
 COPY --from=ffprobe /ffprobe /ffprobe
