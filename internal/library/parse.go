@@ -60,6 +60,8 @@ var (
 	techPattern = regexp.MustCompile(`(?i)\b(?:(?:2160|1440|1080|720|576|540|480)[pi]|[48]K|\d{3,4}x\d{3,4}|Blu[- ]?Ray|BD-?Rip|BR-?Rip|BD-?Remux|BDMV|WEB[- ]?DL|WEB-?Rip|HDTV(?:-?Rip)?|DVD-?Rip|HD-?Rip|TV-?Rip|REMUX|UHD|[xh][ -]?26[456]|HEVC|AVC|AV1|10-?bits?|8-?bits?|Ma10p|Hi10p?|HDR10|DoVi|Dolby[ -]Vision|True-?HD|DTS(?:-?HD(?:[ -]?MA)?|-?X)?|E-?AC-?3|AC-?3|MPEG-?[24]|VC-?1|DDP ?\d?|DD\+? ?\d \d|AAC\d?|FLAC\d?|Atmos|\d{2,3}fps|Complete (?:Series|Collection|Seasons?))\b` +
 		`|国语|粤语|国粤|国英|中英|双语|双字|中字|字幕|简体|繁体|简日|繁日|简繁|内封|内嵌|外挂|蓝光|原盘|超清|高清|修复|完结|无水印|[全共] ?\d+ ?[集话話期]|更新?至第? ?\d+ ?[集话話期]|\d+ ?集全`)
 	editionPattern = regexp.MustCompile(`(?i)\b(?:Director'?s Cut|Extended (?:Cut|Edition)|Theatrical (?:Cut|Edition)|Final Cut|Ultimate (?:Cut|Edition)|Unrated|Remastered|Criterion(?: Collection)?)\b|导演剪辑版|加长版|未删减版?|终极版|重制版`)
+	// 开头的 IMAX 是片名。
+	imaxPattern = regexp.MustCompile(`\S\s+IMAX\b`)
 	// 单独出现时可能是片名的一部分，只有紧挨在版本信息前面才去掉。区分大小写。
 	weakTail = regexp.MustCompile(`(^|[\s-]|\p{Han})(?:BD|WEB|DVD|TS|CAM|TC|HDR|SDR|DV|3D|IMAX|PROPER|REPACK|COMPLETE|Complete|EXTENDED|UNCUT|INTERNAL|LIMITED|MULTi|JPN|CHS|CHT|CHS&CHT|GB|BIG5|AMZN|NF|DSNP|HMAX|MAX|ATVP|HULU|CR|Baha|Bilibili|B-Global|ViuTV|TV|CD\d|END|Fin)\s*$`)
 
@@ -533,6 +535,9 @@ func (v *Version) read(s string) {
 		}
 	}
 	v.Edition = editionPattern.FindString(s)
+	if v.Edition == "" && imaxPattern.MatchString(s) {
+		v.Edition = "IMAX"
+	}
 }
 
 func (v *Version) fill(from Version) {
