@@ -68,11 +68,27 @@ func (o *Organizer) Confirm(ctx context.Context, ids []int64) (int64, error) {
 	if err := o.dropStale(ctx); err != nil {
 		return 0, err
 	}
-	tag, err := o.pool.Exec(ctx, `UPDATE organize_runs SET status = 'queued' WHERE id = ANY($1) AND status = 'planned'`, ids)
+	tag, err := o.pool.Exec(ctx, `
+		UPDATE organize_runs r SET status = 'queued', batch = (SELECT min(id) FROM organize_runs
+			WHERE id = ANY($1) AND status = 'planned' AND account_id = r.account_id AND work_id = r.work_id)
+		WHERE id = ANY($1) AND status = 'planned'`, ids)
 	if err != nil {
 		return 0, fmt.Errorf("开始整理: %w", err)
 	}
 	return tag.RowsAffected(), nil
+}
+
+// Retry 让失败的换媒体库、修正匹配和撤回再做一次。
+func (o *Organizer) Retry(ctx context.Context, ids []int64) error {
+	if o.ReadOnly {
+		return ErrReadOnly
+	}
+	if _, err := o.pool.Exec(ctx, `
+		UPDATE organize_runs SET status = 'queued', reason = '', attempts = 0, next_at = NULL, finished_at = NULL
+		WHERE id = ANY($1) AND status = 'failed' AND kind <> 'organize'`, ids); err != nil {
+		return fmt.Errorf("重试整理: %w", err)
+	}
+	return nil
 }
 
 // Again 让整理失败或撤回过的视频重新整理。
@@ -109,7 +125,7 @@ func (o *Organizer) runNext(ctx context.Context) (bool, error) {
 		err := tx.QueryRow(ctx, `
 			SELECT r.id, r.account_id FROM organize_runs r JOIN drive_accounts a ON a.id = r.account_id LEFT JOIN pending_groups g ON g.id = r.group_id
 			WHERE r.status IN ('queued', 'running') AND (r.next_at IS NULL OR r.next_at <= now()) AND a.stopped = '' AND (r.status = 'running'
-				OR (r.kind = 'undo' OR g.settled_at IS NOT NULL)
+				OR (r.kind <> 'organize' OR g.settled_at IS NOT NULL)
 				AND NOT EXISTS (SELECT FROM scans WHERE account_id = a.id AND (status IN ('queued', 'running') OR status = 'waiting' AND next_at < now() + interval '5 seconds'))
 				AND NOT `+movingFiles+`)
 			ORDER BY r.status = 'queued', r.id LIMIT 1 FOR UPDATE OF r, a`).Scan(&r.ID, &r.Account)
@@ -167,6 +183,9 @@ func (o *Organizer) fail(ctx context.Context, r *organizeRun, arrived *arrival, 
 	return pgx.BeginFunc(ctx, o.pool, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `UPDATE organize_runs SET status = 'failed', reason = $2, finished_at = now(), next_at = NULL, group_id = NULL WHERE id = $1`, r.ID, reason); err != nil {
 			return fmt.Errorf("记录整理失败: %w", err)
+		}
+		if r.Kind != "organize" {
+			return nil // 已在媒体库里的，原来的步骤不变，重试的是这一次改动。
 		}
 		if _, err := tx.Exec(ctx, `
 			UPDATE file_steps SET status = 'failed', reason = $2, updated_at = now() WHERE file_id = ANY($1) AND step = 'organize' AND status = 'pending'`, r.Files, reason); err != nil {
@@ -349,7 +368,7 @@ func (p *Plan) number(target int, existing []p115.File) {
 	}
 	for i := range p.Moves {
 		m := &p.Moves[i]
-		if m.To != target || m.Kind != "subtitle" && m.Kind != "other" && m.Kind != "inner" {
+		if m.To != target || m.Kind != "subtitle" && m.Kind != "other" && m.Kind != "inner" && m.Kind != "folder" {
 			continue
 		}
 		if change, ok := renamed[m.VideoID]; ok && m.VideoID != 0 {
@@ -381,9 +400,12 @@ func (o *Organizer) ensure(ctx context.Context, r *organizeRun, t Target) ([]str
 		var dir string
 		switch {
 		case t.Base == RoleLibrary && depth == 0:
-			dir, err = o.knownDir(ctx, r, nil, func() (string, error) { return folderIn(ctx, o.drive, r.Account, base, name) })
+			dir, err = o.knownDir(ctx, r, nil, func() (string, string, error) {
+				id, err := folderIn(ctx, o.drive, r.Account, base, name)
+				return id, name, err
+			})
 		case t.Base == RoleLibrary && depth == 1:
-			dir, err = o.knownDir(ctx, r, &r.Work, func() (string, error) { return o.workFolder(ctx, r, last(dirs), name) })
+			dir, err = o.knownDir(ctx, r, &r.Work, func() (string, string, error) { return o.workFolder(ctx, r, last(dirs), name) })
 		case depth == 0 && t.DirID != "":
 			dir, err = o.originalFolder(ctx, r.Account, base, name, t.DirID)
 		default:
@@ -410,7 +432,7 @@ func (o *Organizer) originalFolder(ctx context.Context, account int64, base, nam
 }
 
 // knownDir 返回记住的分类文件夹或影片文件夹，没有时用 find 去找，找到后记下。
-func (o *Organizer) knownDir(ctx context.Context, r *organizeRun, work *int64, find func() (string, error)) (dir string, err error) {
+func (o *Organizer) knownDir(ctx context.Context, r *organizeRun, work *int64, find func() (id, name string, err error)) (dir string, err error) {
 	where, args := `work_id IS NULL AND library_id = $2`, []any{r.Account, r.Plan.LibraryID}
 	if work != nil {
 		where, args = `work_id = $2`, []any{r.Account, *work}
@@ -422,11 +444,12 @@ func (o *Organizer) knownDir(ctx context.Context, r *organizeRun, work *int64, f
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return "", fmt.Errorf("查询媒体库文件夹: %w", err)
 	}
-	if dir, err = find(); err != nil {
+	var name string
+	if dir, name, err = find(); err != nil {
 		return "", err
 	}
 	if _, err := o.pool.Exec(ctx, `
-		INSERT INTO library_dirs (account_id, library_id, work_id, dir_id) VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING`, r.Account, r.Plan.LibraryID, work, dir); err != nil {
+		INSERT INTO library_dirs (account_id, library_id, work_id, dir_id, name) VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING`, r.Account, r.Plan.LibraryID, work, dir, name); err != nil {
 		return "", fmt.Errorf("保存媒体库文件夹: %w", err)
 	}
 	return dir, nil
@@ -442,19 +465,20 @@ func (o *Organizer) forgetDir(ctx context.Context, account int64, dirs []string,
 	return cause
 }
 
-// workFolder 在分类里按编号找影片文件夹，片名变了也认得出；没有就新建。
-func (o *Organizer) workFolder(ctx context.Context, r *organizeRun, category, name string) (string, error) {
+// workFolder 在分类里按编号找影片文件夹，片名变了也认得出；没有就新建。返回编号和实际的名称。
+func (o *Organizer) workFolder(ctx context.Context, r *organizeRun, category, name string) (string, string, error) {
 	files, err := listAll(ctx, o.drive, r.Account, category)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	want := tmdbTag.FindStringSubmatch(name)
 	for _, f := range files {
 		if got := tmdbTag.FindStringSubmatch(f.Name); f.Dir && got != nil && want != nil && got[1] == want[1] {
-			return f.ID, nil
+			return f.ID, f.Name, nil
 		}
 	}
-	return folderIn(ctx, o.drive, r.Account, category, name)
+	id, err := folderIn(ctx, o.drive, r.Account, category, name)
+	return id, name, err
 }
 
 // enterLibrary 把文件记为已进媒体库。
@@ -479,6 +503,12 @@ func enterLibrary(ctx context.Context, tx pgx.Tx, account int64, key, name strin
 
 // settle 把已经移到位的文件记进数据库。重复调用结果相同。
 func (o *Organizer) settle(ctx context.Context, r *organizeRun, a *arrival) error {
+	if r.Kind == "category" {
+		if len(a.at) == 0 {
+			return nil
+		}
+		return o.settleCategory(ctx, r)
+	}
 	var ids []int64
 	var names, parents []string
 	for _, m := range r.Plan.Moves {
@@ -525,8 +555,16 @@ func (o *Organizer) settle(ctx context.Context, r *organizeRun, a *arrival) erro
 // cleanup 处理移空的文件夹。返回 true 表示发现还有要留下的文件，已经加进计划。
 func (o *Organizer) cleanup(ctx context.Context, r *organizeRun, a *arrival) (bool, error) {
 	p := &r.Plan
-	if r.Kind == "undo" {
-		return false, o.removeEmptyWork(ctx, r)
+	switch r.Kind {
+	case "category":
+		return false, nil
+	case "undo":
+		return false, o.removeEmptyWork(ctx, r.Account, r.Work)
+	case "match":
+		if more, err := o.followOthers(ctx, r); err != nil || more {
+			return more, err
+		}
+		return false, o.removeEmptyWork(ctx, r.Account, p.OldWork)
 	}
 	if p.Source == "" {
 		return false, o.trashLoose(ctx, r)
@@ -550,7 +588,8 @@ func (o *Organizer) cleanup(ctx context.Context, r *organizeRun, a *arrival) (bo
 		for _, n := range tree {
 			switch {
 			case !n.file.Dir && !n.file.Complete, fileKind(n.file.Name) != "" && !n.file.Dir:
-				return false, nil // 还有别的影片，或者刚放进来新文件，留给下一次扫描。
+				// 还有别的影片，或者刚放进来新文件，留给下一次扫描。只剩分不清归谁的花絮时，当作没有正片。
+				return false, o.strandExtras(ctx, r)
 			case n.file.Dir || isJunk(n.file):
 			default:
 				others = append(others, Move{DriveID: n.file.ID, Kind: "other", FromDir: n.dir, From: n.path, FromName: n.file.Name})
@@ -578,6 +617,60 @@ func (o *Organizer) cleanup(ctx context.Context, r *organizeRun, a *arrival) (bo
 		}
 	}
 	return false, o.dropGroup(ctx, r)
+}
+
+// followOthers 在修正匹配后，如果原来的影片文件夹里没有视频了，把剩下的其他文件也带到新的文件夹。
+func (o *Organizer) followOthers(ctx context.Context, r *organizeRun) (bool, error) {
+	p := &r.Plan
+	if p.OldWork == r.Work || r.UndoOf != nil {
+		return false, nil
+	}
+	var dir string
+	err := o.pool.QueryRow(ctx, `SELECT dir_id FROM library_dirs WHERE account_id = $1 AND work_id = $2`, r.Account, p.OldWork).Scan(&dir)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("查询媒体库文件夹: %w", err)
+	}
+	tree, err := walk(ctx, o.drive, r.Account, dir, slices.Clone(p.Moves[0].From[:2]), nil)
+	if errors.Is(err, p115.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	var others []Move
+	for _, n := range tree {
+		if n.file.Dir {
+			continue
+		}
+		if IsVideo(n.file.Name) {
+			return false, nil
+		}
+		others = append(others, Move{DriveID: n.file.ID, Kind: "other", FromDir: n.dir, From: n.path, FromName: n.file.Name})
+	}
+	if len(others) == 0 {
+		return false, nil
+	}
+	p.keep(others)
+	return true, o.savePlan(ctx, r)
+}
+
+// strandExtras 在一组里只剩花絮时把它们记为失败，之后会和文件夹一起移到“未识别”。
+func (o *Organizer) strandExtras(ctx context.Context, r *organizeRun) error {
+	if r.Group == nil {
+		return nil
+	}
+	if _, err := o.pool.Exec(ctx, `
+		WITH extras AS (UPDATE file_steps s SET status = 'failed', reason = $2, updated_at = now() FROM drive_files f
+			WHERE f.id = s.file_id AND f.group_id = $1 AND s.step = 'identify' AND s.status = 'skipped'
+				AND NOT EXISTS (SELECT FROM drive_files o JOIN file_steps t ON t.file_id = o.id WHERE o.group_id = $1 AND t.step = 'identify' AND t.status <> 'skipped')
+			RETURNING s.file_id, f.name)
+		INSERT INTO file_matches (file_id, label) SELECT file_id, name FROM extras ON CONFLICT (file_id) DO NOTHING`, *r.Group, reasonExtra); err != nil {
+		return fmt.Errorf("记录剩下的花絮: %w", err)
+	}
+	return nil
 }
 
 // dropGroup 去掉已经没有文件的组。

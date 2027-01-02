@@ -158,23 +158,9 @@ func (h *handler) registerIdentify(api *http.ServeMux) {
 		return err
 	})
 	handle("POST /api/pending/match", func(w http.ResponseWriter, r *http.Request) error {
-		var in struct {
-			Kind   string                `json:"kind"`
-			TMDbID int                   `json:"tmdbId"`
-			Files  []library.PendingFile `json:"files"`
-		}
-		if !decode(w, r, &in) {
-			return nil
-		}
-		if !validKind(in.Kind) || in.TMDbID <= 0 || len(in.Files) == 0 || len(in.Files) > maxMatches {
-			return errInvalid
-		}
-		for _, f := range in.Files {
-			for _, n := range []*int{f.Season, f.Episode, f.EpisodeEnd} {
-				if n != nil && (*n < 0 || *n > 9999) {
-					return errInvalid
-				}
-			}
+		in, err := decodeMatch(w, r)
+		if in == nil {
+			return err
 		}
 		if err := h.identify.Match(r.Context(), in.Kind, in.TMDbID, in.Files); err != nil {
 			return err
@@ -206,6 +192,31 @@ func (h *handler) registerIdentify(api *http.ServeMux) {
 	})
 }
 
+type matchRequest struct {
+	Kind   string                `json:"kind"`
+	TMDbID int                   `json:"tmdbId"`
+	Files  []library.PendingFile `json:"files"`
+}
+
+// decodeMatch 读出用户选定的作品和视频。返回 nil 时不用再处理，已经写了错误或要返回 err。
+func decodeMatch(w http.ResponseWriter, r *http.Request) (*matchRequest, error) {
+	var in matchRequest
+	if !decode(w, r, &in) {
+		return nil, nil
+	}
+	if !validKind(in.Kind) || in.TMDbID <= 0 || len(in.Files) == 0 || len(in.Files) > maxMatches {
+		return nil, errInvalid
+	}
+	for _, f := range in.Files {
+		for _, n := range []*int{f.Season, f.Episode, f.EpisodeEnd} {
+			if n != nil && (*n < 0 || *n > 9999) {
+				return nil, errInvalid
+			}
+		}
+	}
+	return &in, nil
+}
+
 var errInvalid = errors.New("请求内容无效")
 
 func validKind(kind string) bool { return kind == library.KindMovie || kind == library.KindSeries }
@@ -228,6 +239,11 @@ func (h *handler) identifyError(w http.ResponseWriter, err error) {
 		{settings.ErrNotFound, http.StatusNotFound, "not_found"},
 		{library.ErrHandled, http.StatusConflict, "pending_changed"},
 		{library.ErrNeedEpisode, http.StatusUnprocessableEntity, "need_episode"},
+		{library.ErrMoving, http.StatusConflict, "files_moving"},
+		{library.ErrReadOnly, http.StatusConflict, "read_only"},
+		{library.ErrNoUndo, http.StatusConflict, "cannot_undo"},
+		{library.ErrBadCategory, http.StatusUnprocessableEntity, "bad_library"},
+		{library.ErrNotFound, http.StatusNotFound, "not_found"},
 		{tmdb.ErrNoKey, http.StatusConflict, "tmdb_no_key"},
 		{tmdb.ErrUnauthorized, http.StatusConflict, "tmdb_unauthorized"},
 		{tmdb.ErrNotFound, http.StatusNotFound, "not_found"},

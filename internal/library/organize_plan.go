@@ -17,7 +17,6 @@ import (
 // 整理没有做成的原因，显示在待处理里。
 const (
 	reasonSubtitle = "subtitle" // 有字幕对不上视频
-	reasonOwner    = "owner"    // 有花絮分不清属于哪部作品
 	reasonDrive    = "drive"    // 115 一直出错
 	reasonUndone   = "undone"   // 用户撤回了，不再自动整理
 )
@@ -48,7 +47,7 @@ type Target struct {
 type Move struct {
 	FileID  int64  `json:"fileId,omitempty"` // drive_files 的编号，没有记录的为 0
 	DriveID string `json:"driveId"`
-	// video、disc、extra、subtitle、other；inner 是原盘文件夹里的字幕，跟着文件夹走，只下载到本地。
+	// video、disc、extra、subtitle、other；folder 是整个影片文件夹；inner 是原盘文件夹里的字幕，跟着文件夹走，只下载到本地。
 	Kind     string   `json:"kind"`
 	FromDir  string   `json:"fromDir"`
 	From     []string `json:"from"` // 原来在媒体目录里经过的文件夹
@@ -71,6 +70,11 @@ type Plan struct {
 	SourceBase string `json:"sourceBase"` // 原来在哪个媒体目录
 	Shared     bool   `json:"shared,omitempty"`
 	Trashed    bool   `json:"trashed,omitempty"` // 原来的文件夹已经进了回收站
+
+	OldLibrary int64     `json:"oldLibrary,omitempty"` // 换媒体库之前的
+	OldManual  bool      `json:"oldManual,omitempty"`
+	OldWork    int64     `json:"oldWork,omitempty"` // 修正匹配之前的
+	Before     []matched `json:"before,omitempty"`
 }
 
 // target 返回 t 在计划里的位置，没有就加上。
@@ -83,6 +87,9 @@ func (p *Plan) target(t Target) int {
 	p.Targets = append(p.Targets, t)
 	return len(p.Targets) - 1
 }
+
+// noOwner 表示用户说这条字幕不属于任何视频。
+const noOwner = -1
 
 type planGroup struct {
 	ID, Account   int64
@@ -116,7 +123,7 @@ type planFile struct {
 	Season, Episode, LastEpi int
 	Version                  Version
 	Info                     *MediaInfo
-	Owner                    int64 // 用户给字幕指定的视频
+	Owner                    int64 // 用户给字幕指定的视频，noOwner 是不属于任何视频
 
 	dir  string   // 所在文件夹的编号
 	path []string // 所在文件夹，从媒体目录往下
@@ -240,16 +247,19 @@ func (o *Organizer) planGroup(ctx context.Context, g planGroup) error {
 	}
 	for _, f := range files {
 		if f.Kind == "video" && f.Identify == "skipped" {
-			work := extraOwner(f, mains)
-			if work == 0 {
-				return o.failGroup(ctx, g.ID, reasonOwner)
+			// 分不清归谁的先留下，别的都移走后再和文件夹一起移到“未识别”。
+			if work := extraOwner(f, mains); work != 0 {
+				works[f.ID] = work
 			}
-			works[f.ID] = work
 		}
 	}
 	owners := map[int64][]*planFile{}
 	for _, f := range files {
 		if f.Kind != "subtitle" {
+			continue
+		}
+		if f.Owner == noOwner {
+			others = append(others, Move{FileID: f.ID, DriveID: f.DriveID, Kind: "other", FromDir: f.dir, From: f.path, FromName: f.Name})
 			continue
 		}
 		video := byID[f.Owner]
@@ -258,6 +268,9 @@ func (o *Organizer) planGroup(ctx context.Context, g planGroup) error {
 		}
 		if video == nil {
 			video = ownerOf(f, files, mains)
+		}
+		if video != nil && video.Identify == "skipped" && works[video.ID] == 0 {
+			continue // 跟着花絮留下。
 		}
 		if video == nil || works[video.ID] == 0 {
 			return o.failGroup(ctx, g.ID, reasonSubtitle)
@@ -309,7 +322,9 @@ func (o *Organizer) planGroup(ctx context.Context, g planGroup) error {
 				status = "queued"
 			}
 			if _, err := tx.Exec(ctx, `
-				INSERT INTO organize_runs (account_id, group_id, work_id, kind, status, digest, files, plan) VALUES ($1, $2, $3, 'organize', $4, $5, $6, $7)`,
+				INSERT INTO organize_runs (account_id, group_id, work_id, kind, status, digest, files, plan, batch)
+				SELECT $1, $2, $3, 'organize', $4, $5, $6, $7, CASE WHEN $4 = 'queued' THEN (SELECT max(coalesce(batch, id)) FROM organize_runs
+					WHERE account_id = $1 AND work_id = $3 AND kind = 'organize' AND status IN ('queued', 'running')) END`,
 				g.Account, g.ID, id, status, g.Digest, main, p); err != nil {
 				return fmt.Errorf("保存整理计划: %w", err)
 			}
@@ -500,14 +515,23 @@ func (o *Organizer) failGroup(ctx context.Context, group int64, reason string) e
 }
 
 func (o *Organizer) planFiles(ctx context.Context, group int64) ([]*planFile, error) {
-	rows, err := o.pool.Query(ctx, `
+	return planFiles(ctx, o.pool, `f.group_id = $1`, group)
+}
+
+type querier interface {
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+}
+
+func planFiles(ctx context.Context, db querier, where string, args ...any) ([]*planFile, error) {
+	rows, err := db.Query(ctx, `
 		SELECT f.id, f.file_id, f.name, f.kind, f.disc, f.folders, f.parent_id,
 			coalesce((SELECT status FROM file_steps WHERE file_id = f.id AND step = 'identify'), ''),
 			coalesce((SELECT status FROM file_steps WHERE file_id = f.id AND step = 'organize'), ''),
-			m.work_id, coalesce(m.season, 0), coalesce(m.episode, 0), coalesce(m.episode_end, 0), coalesce(m.version, '{}'), i.info, coalesce(t.video_id, 0)
+			m.work_id, coalesce(m.season, 0), coalesce(m.episode, 0), coalesce(m.episode_end, 0), coalesce(m.version, '{}'), i.info,
+			CASE WHEN t.file_id IS NULL THEN 0 ELSE coalesce(t.video_id, -1) END
 		FROM drive_files f LEFT JOIN file_matches m ON m.file_id = f.id LEFT JOIN media_info i ON i.sha1 = f.sha1 AND i.size = f.size
 		LEFT JOIN subtitles t ON t.file_id = f.id
-		WHERE f.group_id = $1 ORDER BY f.folders, f.name, f.id`, group)
+		WHERE `+where+` ORDER BY f.folders, f.name, f.id`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("读取要整理的文件: %w", err)
 	}

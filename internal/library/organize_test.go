@@ -2,9 +2,11 @@ package library
 
 import (
 	"errors"
+	"fmt"
 	"log/slog"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -386,4 +388,194 @@ func TestOrganizeStalePlan(t *testing.T) {
 	if len(o.disk.moves) != 0 || o.disk.renames != 0 {
 		t.Errorf("文件不见了还移动 %q", o.disk.moves)
 	}
+}
+
+// workID 返回作品的编号。
+func (o *organizeFixture) workID(tmdbID int) (id int64) {
+	o.Helper()
+	o.must(o.fixture.pool.QueryRow(o.Context(), `SELECT id FROM works WHERE tmdb_id = $1`, tmdbID).Scan(&id))
+	return id
+}
+
+func (o *organizeFixture) lastRecord() Record {
+	o.Helper()
+	page, err := o.Records(o.Context(), 0, 1)
+	o.must(err)
+	return page.Items[0]
+}
+
+// 换媒体库：没整理的只改计划，已经整理的整个文件夹移过去，都能撤回。
+func TestSetCategory(t *testing.T) {
+	o := newOrganizeFixture(t, putFilm, movie(1, "甲片", 2001))
+	o.organize()
+	work := o.workID(1)
+	for library, want := range map[int64]error{201: ErrBadCategory, 999: ErrBadCategory, 105: nil} {
+		if err := o.SetCategory(t.Context(), work, library); !errors.Is(err, want) {
+			t.Errorf("换到 %d：%v，应为 %v", library, err, want)
+		}
+	}
+	o.organize()
+	o.confirm()
+	in := func(category string) []string {
+		out := slices.Clone(filmTree)
+		for i := range out {
+			out[i] = category + strings.TrimPrefix(out[i], "华语电影")
+		}
+		return out
+	}
+	o.wantTree("Foyer 媒体库", in("其他电影")...)
+
+	o.ReadOnly = true
+	if err := o.SetCategory(t.Context(), work, 104); !errors.Is(err, ErrReadOnly) {
+		t.Errorf("只读时换媒体库：%v", err)
+	}
+	o.ReadOnly = false
+	o.must(o.SetCategory(t.Context(), work, 104))
+	if err := o.SetCategory(t.Context(), work, 105); !errors.Is(err, ErrMoving) {
+		t.Errorf("正在移动时又换：%v", err)
+	}
+	o.organize()
+	o.wantTree("Foyer 媒体库", append(in("欧美电影"), "其他电影/")...)
+	var path string
+	o.must(o.fixture.pool.QueryRow(t.Context(), `SELECT min(path) FROM subtitles`).Scan(&path))
+	if !strings.HasPrefix(path, "欧美电影/甲片") {
+		t.Errorf("字幕 %s", path)
+	}
+
+	// 先撤回换媒体库，才能撤回整理。
+	r := o.lastRecord()
+	if r.Kind != "category" || r.From != "其他电影" || r.To != "欧美电影" || !r.Undoable {
+		t.Errorf("记录 %+v", r)
+	}
+	all := o.runs("done")
+	if err := o.Undo(t.Context(), all[0]); !errors.Is(err, ErrNoUndo) {
+		t.Errorf("越过后面的改动撤回：%v", err)
+	}
+	o.must(o.Undo(t.Context(), r.Runs...))
+	o.organize()
+	o.wantTree("Foyer 媒体库", append(in("其他电影"), "欧美电影/")...)
+	var library int64
+	o.must(o.fixture.pool.QueryRow(t.Context(), `SELECT library_id FROM works WHERE id = $1`, work).Scan(&library))
+	if library != 105 {
+		t.Errorf("撤回后在 %d", library)
+	}
+	o.must(o.Undo(t.Context(), all[0]))
+	o.organize()
+	o.wantTree("Foyer 媒体库", "其他电影/", "欧美电影/")
+}
+
+// 修正匹配：没整理的重新起名；整理过的连同字幕、花絮移到正确的文件夹，可以撤回。
+func TestCorrect(t *testing.T) {
+	o := newOrganizeFixture(t, putFilm, movie(1, "甲片", 2001))
+	o.organize()
+	id := o.fileID("11")
+	o.must(o.Correct(t.Context(), movie(2, "乙片", 2002), []PendingFile{{ID: id}}))
+	o.organize()
+	page, err := o.Plans(t.Context(), 0, 20, 3)
+	o.must(err)
+	if page.Total != 1 || len(page.Ready) != 1 || page.Items[0].Work.TMDbID != 2 || page.Items[0].Videos != 1 || page.Items[0].Subtitles != 2 ||
+		!page.Items[0].Trash || !strings.HasPrefix(page.Items[0].Changes[0].To, "乙片 (2002) {tmdb-2}") {
+		t.Fatalf("改后的计划 %+v", page)
+	}
+	o.confirm()
+	in := func(title string) (out []string) {
+		for _, p := range filmTree {
+			out = append(out, strings.ReplaceAll(p, "甲片 (2001) {tmdb-1}", title))
+		}
+		return out
+	}
+	o.wantTree("Foyer 媒体库", in("乙片 (2002) {tmdb-2}")...)
+
+	o.must(o.Correct(t.Context(), movie(3, "丙片", 2003), []PendingFile{{ID: id}}))
+	o.organize()
+	o.wantTree("Foyer 媒体库", in("丙片 (2003) {tmdb-3}")...)
+	r := o.lastRecord()
+	if r.Kind != "match" || r.From != "乙片" || r.Work.Title != "丙片" || !r.Undoable {
+		t.Errorf("记录 %+v", r)
+	}
+	o.must(o.Undo(t.Context(), r.Runs...))
+	o.organize()
+	o.wantTree("Foyer 媒体库", in("乙片 (2002) {tmdb-2}")...)
+	if got := o.match("11"); got.TMDbID != 2 || got.Source != "manual" {
+		t.Errorf("撤回后 %+v", got)
+	}
+	if err := o.Correct(t.Context(), movie(3, "丙片", 2003), []PendingFile{{ID: 99999}}); !errors.Is(err, ErrHandled) {
+		t.Errorf("不存在的文件：%v", err)
+	}
+}
+
+// 各集散放的剧，计划和记录都只占一条，可以一次撤回。
+func TestSeriesIsOneCard(t *testing.T) {
+	o := newOrganizeFixture(t, func(d *fakeDrive) {
+		for i := range 30 {
+			d.put(strconv.Itoa(100+i), "1", fmt.Sprintf("某剧.2010.S01E%02d.mkv", i+1))
+		}
+	}, series(3, "某剧", 2010, tmdb.Season{Number: 1, Episodes: 30, Year: 2010}))
+	before := o.tree("Foyer 待整理")
+	o.organize()
+	page, err := o.Plans(t.Context(), 0, 20, 3)
+	o.must(err)
+	if page.Total != 1 || len(page.Items) != 1 || len(page.Items[0].Runs) != 30 || page.Items[0].Videos != 30 || len(page.Items[0].Changes) != 3 {
+		t.Fatalf("计划 %d 部，%+v", page.Total, page.Items)
+	}
+	changes, err := o.Changes(t.Context(), page.Items[0].Runs, 25, 10)
+	if err != nil || changes.Total != 30 || len(changes.Changes) != 5 || changes.Changes[0].From != "某剧.2010.S01E26.mkv" || changes.Changes[0].Folder != "Season 01" {
+		t.Errorf("第 26 集起 %+v，%v", changes, err)
+	}
+	o.confirm()
+	for len(o.runs("queued")) > 0 {
+		o.organize()
+	}
+	records, err := o.Records(t.Context(), 0, 20)
+	o.must(err)
+	if records.Total != 1 || records.Items[0].Videos != 30 || !records.Items[0].Undoable {
+		t.Fatalf("记录 %+v", records)
+	}
+	o.must(o.Undo(t.Context(), records.Items[0].Runs...))
+	for len(o.runs("queued")) > 0 {
+		o.organize()
+	}
+	o.wantTree("Foyer 待整理", before...)
+	records, err = o.Records(t.Context(), 0, 20)
+	o.must(err)
+	if records.Total != 2 || !records.Items[0].Undo || !records.Items[1].Undone || !records.Items[1].Again {
+		t.Errorf("撤回后的记录 %+v", records)
+	}
+}
+
+// 字幕对不上时由用户指定，不属于任何视频的留在“其他”里。分不清归谁的花絮移到“未识别”。
+func TestAssignSubtitles(t *testing.T) {
+	o := newOrganizeFixture(t, func(d *fakeDrive) {
+		d.put("10", "1", "合集")
+		d.put("11", "10", "甲片.2001.mkv")
+		d.put("12", "10", "甲片.2001.导演剪辑版.mkv")
+		d.put("13", "10", "不知道是谁的.srt")
+		d.put("14", "10", "没有用的.srt")
+		d.put("20", "1", "两部")
+		d.put("21", "20", "甲片.2001.mkv")
+		d.put("22", "20", "乙片.2002.mkv")
+		d.put("23", "20", "花絮.mkv")
+	}, movie(1, "甲片", 2001), movie(2, "乙片", 2002))
+	o.organize()
+	problems, err := o.Problems(t.Context())
+	o.must(err)
+	if len(problems) != 1 || problems[0].Reason != reasonSubtitle || len(problems[0].Files) != 2 || len(problems[0].Subtitles) != 2 {
+		t.Fatalf("待处理 %+v", problems)
+	}
+	if err := o.AssignSubtitles(t.Context(), map[int64]int64{o.fileID("13"): o.fileID("22")}); !errors.Is(err, ErrHandled) {
+		t.Errorf("指定到别的组：%v", err)
+	}
+	o.must(o.AssignSubtitles(t.Context(), map[int64]int64{o.fileID("13"): o.fileID("12"), o.fileID("14"): 0}))
+	o.organize()
+	o.confirm()
+	for len(o.runs("queued")) > 0 {
+		o.organize()
+	}
+	dir, other := "华语电影/甲片 (2001) {tmdb-1}/", "华语电影/乙片 (2002) {tmdb-2}/"
+	o.wantTree("Foyer 媒体库", dir+"甲片 (2001) {tmdb-1} - 2160p.HDR10.mkv", dir+"甲片 (2001) {tmdb-1} - 2160p.HDR10 (2).mkv",
+		dir+"甲片 (2001) {tmdb-1} - 导演剪辑版.2160p.HDR10.mkv", dir+"甲片 (2001) {tmdb-1} - 导演剪辑版.2160p.HDR10.srt", dir+"其他/没有用的.srt",
+		other+"乙片 (2002) {tmdb-2} - 2160p.HDR10.mkv")
+	o.must(NewIdentifier(o.fixture.pool, o.disk, &fakeTMDb{}, nil, o.fixture.log).Work(t.Context()))
+	o.wantTree("Foyer 待整理")
+	o.wantTree("Foyer 未识别", "两部/花絮.mkv")
 }

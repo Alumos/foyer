@@ -104,7 +104,7 @@ func (p *probeFixture) settleAll(works ...tmdb.Work) {
 
 func (p *probeFixture) inspectAll() {
 	p.Helper()
-	for range 20 {
+	for range 50 {
 		again, err := p.Inspector.Work(p.Context())
 		p.must(err)
 		if !again {

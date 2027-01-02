@@ -19,7 +19,8 @@ CREATE TABLE library_dirs (
     account_id bigint NOT NULL REFERENCES drive_accounts ON DELETE CASCADE,
     library_id bigint NOT NULL REFERENCES libraries,
     work_id    bigint REFERENCES works ON DELETE CASCADE,
-    dir_id     text NOT NULL
+    dir_id     text NOT NULL,
+    name       text NOT NULL
 );
 CREATE UNIQUE INDEX library_dirs_library_idx ON library_dirs (account_id, library_id) WHERE work_id IS NULL;
 CREATE UNIQUE INDEX library_dirs_work_idx ON library_dirs (account_id, work_id) WHERE work_id IS NOT NULL;
@@ -31,7 +32,8 @@ CREATE TABLE organize_runs (
     -- 待整理里的哪一组，整理完就清空。
     group_id    bigint REFERENCES pending_groups ON DELETE SET NULL,
     work_id     bigint NOT NULL REFERENCES works,
-    kind        text NOT NULL CHECK (kind IN ('organize', 'undo')),
+    -- category：换媒体库；match：修正匹配；undo：撤回 organize。撤回换媒体库和修正匹配时，种类不变，undo_of 不为空。
+    kind        text NOT NULL CHECK (kind IN ('organize', 'undo', 'category', 'match')),
     -- planned：等用户确认；queued：已确认；running：正在改名和移动。
     status      text NOT NULL CHECK (status IN ('planned', 'queued', 'running', 'done', 'failed')),
     reason      text NOT NULL DEFAULT '',
@@ -42,6 +44,8 @@ CREATE TABLE organize_runs (
     plan        jsonb NOT NULL,
     undo_of     bigint REFERENCES organize_runs ON DELETE CASCADE,
     undone      boolean NOT NULL DEFAULT false,
+    -- 一起确认的同一部作品，是其中最小的编号，记录里合成一条。
+    batch       bigint,
     attempts    integer NOT NULL DEFAULT 0,
     next_at     timestamptz,
     created_at  timestamptz NOT NULL DEFAULT now(),
@@ -53,7 +57,8 @@ CREATE INDEX organize_runs_group_id_idx ON organize_runs (group_id);
 -- 外挂字幕属于哪个视频，以及本地的那一份。
 CREATE TABLE subtitles (
     file_id       bigint PRIMARY KEY REFERENCES drive_files ON DELETE CASCADE,
-    video_id      bigint NOT NULL REFERENCES drive_files ON DELETE CASCADE,
+    -- 为空表示用户说它不属于任何视频。
+    video_id      bigint REFERENCES drive_files ON DELETE CASCADE,
     -- 语言和用途，例如 zh-CN、en.forced，认不出时为空。
     tag           text NOT NULL DEFAULT '',
     original_name text NOT NULL,

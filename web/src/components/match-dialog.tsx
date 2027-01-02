@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { SearchIcon } from "lucide-react"
 
 import { SubmitButton } from "@/components/file-dialogs"
+import { Poster } from "@/components/poster"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
@@ -29,14 +30,22 @@ import { cn } from "@/lib/utils"
 /** 先选作品，剧集再核对每个视频是第几季第几集。 */
 export function MatchDialog({
   item,
+  kind: known,
+  save = matchPending,
+  onSaved,
   onClose,
 }: {
-  item: Pending
+  item: Pick<Pending, "name" | "label" | "candidates" | "files">
+  /** 已经知道是电影还是剧集时传入。 */
+  kind?: Kind
+  save?: typeof matchPending
+  onSaved?: () => Promise<unknown>
   onClose: () => void
 }) {
   const queryClient = useQueryClient()
   const [kind, setKind] = useState<Kind>(
-    item.candidates[0]?.kind ??
+    known ??
+      item.candidates[0]?.kind ??
       (item.files.some(({ episode }) => episode !== null) ? "series" : "movie")
   )
   const [text, setText] = useState(item.label.replace(/ \(\d{4}\)$/, ""))
@@ -58,8 +67,9 @@ export function MatchDialog({
   const works = query ? search.data : item.candidates
   const match = useMutation({
     mutationFn: () =>
-      matchPending({ kind: picked!.kind, tmdbId: picked!.tmdbId, files }),
+      save({ kind: picked!.kind, tmdbId: picked!.tmdbId, files }),
     onSuccess: async () => {
+      await onSaved?.()
       await queryClient.invalidateQueries({ queryKey: pendingQuery.queryKey })
       onClose()
     },
@@ -181,17 +191,7 @@ export function MatchDialog({
 function Work({ work }: { work: Candidate }) {
   return (
     <span className="flex min-w-0 flex-1 items-center gap-3">
-      <span className="h-16 w-11 shrink-0 overflow-hidden rounded-md bg-muted">
-        {work.poster && (
-          <img
-            alt=""
-            loading="lazy"
-            className="size-full object-cover"
-            src={`/api/tmdb/posters/${work.poster}`}
-            onError={(event) => event.currentTarget.remove()}
-          />
-        )}
-      </span>
+      <Poster name={work.poster} className="w-11" />
       <span className="min-w-0">
         <span className="block truncate">{work.title}</span>
         <span className="block truncate text-muted-foreground">

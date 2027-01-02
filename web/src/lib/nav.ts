@@ -31,7 +31,10 @@ export const nav: NavItem[] = [
   {
     label: "整理",
     icon: FolderSearchIcon,
-    children: [{ label: "待处理", to: "/organize/pending" }],
+    children: [
+      { label: "整理影片", to: "/organize/films" },
+      { label: "待处理", to: "/organize/pending" },
+    ],
   },
   {
     label: "存储",

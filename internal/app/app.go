@@ -71,6 +71,7 @@ func Run(ctx context.Context, cfg config.Config, log *slog.Logger, version strin
 	inspect := library.NewInspector(pool, drives, prober, log)
 	organize := library.NewOrganizer(pool, drives, log)
 	organize.ReadOnly = cfg.DriveReadOnly
+	organize.Auto = options.AutoOrganize
 	mediaDir := filepath.Join(cfg.DataDir, "media")
 	if err := os.MkdirAll(mediaDir, 0o755); err != nil {
 		return fmt.Errorf("新建媒体数据目录: %w", err)
@@ -98,7 +99,7 @@ func Run(ctx context.Context, cfg config.Config, log *slog.Logger, version strin
 
 	srv := &http.Server{
 		Handler: server.New(server.Options{
-			Pool: pool, Drive: drives, Scans: scans, Identify: identify, Settings: options, TMDb: movies, Log: log, Version: version, ServerID: drive.ServerID(key), Web: web,
+			Pool: pool, Drive: drives, Scans: scans, Identify: identify, Organize: organize, Settings: options, TMDb: movies, Log: log, Version: version, ServerID: drive.ServerID(key), Web: web,
 		}),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       2 * time.Minute,

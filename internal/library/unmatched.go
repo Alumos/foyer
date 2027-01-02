@@ -328,6 +328,11 @@ var (
 	ErrNeedEpisode = errors.New("剧集要填季和集")
 )
 
+// Lookup 取一部作品的完整资料。
+func (i *Identifier) Lookup(ctx context.Context, kind string, tmdbID int) (tmdb.Work, error) {
+	return i.meta.Work(ctx, kind, tmdbID)
+}
+
 // Match 采用用户选定的作品，视频继续往下走。
 func (i *Identifier) Match(ctx context.Context, kind string, tmdbID int, files []PendingFile) error {
 	if kind == KindSeries && slices.ContainsFunc(files, func(f PendingFile) bool { return f.Season == nil || f.Episode == nil }) {

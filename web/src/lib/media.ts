@@ -206,6 +206,10 @@ export function taskText({
   if (step === "probe" && probeFailures[reason]) {
     return probeFailures[reason]
   }
+  if (step === "organize") {
+    if (reason === "undone") return "已撤回"
+    if (status === "pending") return "等待整理"
+  }
   const label = stepLabels[step]
   if (status === "failed") return `${label}失败`
   return status === "running" ? `正在${label}` : `等待${label}`
