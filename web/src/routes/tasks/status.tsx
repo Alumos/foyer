@@ -46,12 +46,12 @@ import {
   countTasks,
   foldersQuery,
   mediaError,
-  resumeProbe,
+  resumeAccount,
   scanReason,
   scansQuery,
   startScan,
   steps,
-  stoppedProbesQuery,
+  stoppedAccountsQuery,
   tasksQuery,
   taskText,
   type FileTask,
@@ -66,7 +66,7 @@ function Status() {
   const accounts = useQuery(accountsQuery)
   const folders = useQuery(foldersQuery)
   const scans = useQuery(scansQuery)
-  const stopped = useQuery(stoppedProbesQuery)
+  const stopped = useQuery(stoppedAccountsQuery)
 
   if (accounts.isError || folders.isError || scans.isError) {
     return <ServiceDown />
@@ -150,14 +150,14 @@ function ScanCard({
 }: {
   account: DriveAccount
   scan?: Scan
-  /** 探测停下的原因。 */
+  /** 账号停下的原因。 */
   stopped?: string
 }) {
   const queryClient = useQueryClient()
   const act = useMutation({
     mutationFn: async (action: "start" | "stop" | "resume") => {
       if (action === "start") return startScan(account.id)
-      if (action === "resume" && stopped) await resumeProbe(account.id)
+      if (action === "resume" && stopped) await resumeAccount(account.id)
       if (scan && (action === "stop" || scan.resumable)) {
         await changeScan(scan.id, action)
       }
@@ -166,7 +166,7 @@ function ScanCard({
       Promise.all([
         queryClient.invalidateQueries({ queryKey: scansQuery.queryKey }),
         queryClient.invalidateQueries({
-          queryKey: stoppedProbesQuery.queryKey,
+          queryKey: stoppedAccountsQuery.queryKey,
         }),
         queryClient.invalidateQueries({ queryKey: ["file-tasks"] }),
       ]),
@@ -174,9 +174,9 @@ function ScanCard({
 
   const busy = scan?.status === "queued" || scan?.status === "running"
   // 扫描正在进行或自己停下时，先说扫描的情况。
-  const probeStopped = !busy && scan?.status !== "stopped" && stopped
+  const accountStopped = !busy && scan?.status !== "stopped" && stopped
   const failed =
-    probeStopped || (scan?.status === "stopped" && scan.reason !== "user")
+    accountStopped || (scan?.status === "stopped" && scan.reason !== "user")
   const button = (
     label: string,
     action: "start" | "stop" | "resume",
@@ -202,11 +202,11 @@ function ScanCard({
         <CardDescription
           className={cn("tabular-nums", failed && "text-destructive")}
         >
-          {probeStopped ? scanReason(probeStopped) : scanText(scan)}
+          {accountStopped ? scanReason(accountStopped) : scanText(scan)}
         </CardDescription>
         <CardAction className="flex gap-2">
           {(busy || scan?.status === "waiting") && button("停止", "stop")}
-          {(scan?.resumable || probeStopped) &&
+          {(scan?.resumable || accountStopped) &&
             button("继续", "resume", "default")}
           {!busy && button("扫描", "start")}
         </CardAction>

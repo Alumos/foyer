@@ -19,7 +19,7 @@ import (
 	p115 "github.com/Alumos/foyer/p115client-go"
 )
 
-// 探测没有完成的原因。blocked 和 login_required 与扫描共用：整个账号停下，等用户点继续。
+// 探测没有完成的原因。
 const (
 	reasonNetwork    = "network"    // 读取出错，会自动重试
 	reasonMissing    = "missing"    // 文件不在了
@@ -36,8 +36,6 @@ const (
 	playlistPause = 200 * time.Millisecond
 	// 换直链和读取必须用同一个 User-Agent。
 	probeUserAgent = "Foyer"
-
-	stoppedProbe = `('` + reasonBlocked + `', '` + reasonLoginRequired + `')`
 )
 
 var errTooManyPlaylists = errors.New("播放列表太多")
@@ -93,8 +91,7 @@ func (i *Inspector) Work(ctx context.Context) (again bool, err error) {
 		SELECT f.id, f.account_id, f.pick_code, f.name, f.sha1, f.size, f.disc
 		FROM file_steps s JOIN drive_files f ON f.id = s.file_id LEFT JOIN pending_groups g ON g.id = f.group_id
 		WHERE s.step = 'probe' AND s.status = 'pending' AND (s.next_at IS NULL OR s.next_at <= now()) AND (g.id IS NULL OR g.settled_at IS NOT NULL)
-			AND NOT EXISTS (SELECT FROM file_steps o JOIN drive_files n ON n.id = o.file_id
-				WHERE n.account_id = f.account_id AND o.step = 'probe' AND o.status = 'pending' AND o.reason IN `+stoppedProbe+`)
+			AND NOT EXISTS (SELECT FROM drive_accounts WHERE id = f.account_id AND stopped <> '')
 		ORDER BY s.updated_at, f.id LIMIT 1`).Scan(&f.ID, &f.Account, &f.PickCode, &f.Name, &f.SHA1, &f.Size, &f.Disc)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
@@ -136,12 +133,11 @@ func (i *Inspector) finish(ctx context.Context, f probeFile, info MediaInfo, res
 	switch {
 	case errors.Is(result, drive.ErrNoAccount):
 		return nil
-	case errors.Is(result, p115.ErrBlocked), errors.Is(result, drive.ErrPaused),
-		// 直链是刚换的，User-Agent 也一致，这时被拒绝就当作限流。
-		status == http.StatusForbidden, status == http.StatusMethodNotAllowed, status == http.StatusTooManyRequests:
+	case stopReason(result) != "":
+		return i.stop(ctx, f, stopReason(result), result)
+	// 直链是刚换的，User-Agent 也一致，这时被拒绝就当作限流。
+	case status == http.StatusForbidden, status == http.StatusMethodNotAllowed, status == http.StatusTooManyRequests:
 		return i.stop(ctx, f, reasonBlocked, result)
-	case errors.Is(result, p115.ErrLoginRequired):
-		return i.stop(ctx, f, reasonLoginRequired, result)
 	case errors.Is(result, p115.ErrNotFound), status == http.StatusNotFound, status == http.StatusGone:
 		return i.fail(ctx, f, reasonMissing, result)
 	case errors.Is(result, errTooManyPlaylists):
@@ -163,14 +159,10 @@ func (i *Inspector) finish(ctx context.Context, f probeFile, info MediaInfo, res
 	return nil
 }
 
-// stop 停下这个账号的探测。原因记在这个文件上，等用户点继续。
+// stop 停下这个账号，等用户点继续。
 func (i *Inspector) stop(ctx context.Context, f probeFile, reason string, result error) error {
 	i.log.Warn("探测停止", "account", f.Account, "file", f.ID, "reason", reason, "error", result)
-	if _, err := i.pool.Exec(ctx, `
-		UPDATE file_steps SET reason = $2, next_at = NULL, updated_at = now() WHERE file_id = $1 AND step = 'probe' AND status = 'pending'`, f.ID, reason); err != nil {
-		return fmt.Errorf("停止探测: %w", err)
-	}
-	return nil
+	return stopAccount(ctx, i.pool, f.Account, reason)
 }
 
 // fail 记下探测失败，影片照常往下走。
@@ -184,52 +176,6 @@ func (i *Inspector) fail(ctx context.Context, f probeFile, reason string, result
 		return fmt.Errorf("记录探测失败: %w", err)
 	}
 	return nil
-}
-
-// StoppedProbe 是停下的探测。
-type StoppedProbe struct {
-	AccountID int64  `json:"accountId"`
-	Reason    string `json:"reason"`
-}
-
-func (i *Inspector) Stopped(ctx context.Context) ([]StoppedProbe, error) {
-	rows, err := i.pool.Query(ctx, `
-		SELECT DISTINCT ON (f.account_id) f.account_id, s.reason FROM file_steps s JOIN drive_files f ON f.id = s.file_id
-		WHERE s.step = 'probe' AND s.status = 'pending' AND s.reason IN `+stoppedProbe+` ORDER BY f.account_id, s.updated_at DESC`)
-	if err != nil {
-		return nil, fmt.Errorf("查询停下的探测: %w", err)
-	}
-	out, err := pgx.CollectRows(rows, pgx.RowToStructByPos[StoppedProbe])
-	if err != nil {
-		return nil, fmt.Errorf("查询停下的探测: %w", err)
-	}
-	return out, nil
-}
-
-// Resume 从停下的地方继续。账号还在风控暂停期或登录失效时不能继续。
-func (i *Inspector) Resume(ctx context.Context, account int64) error {
-	return pgx.BeginFunc(ctx, i.pool, func(tx pgx.Tx) error {
-		if err := lockAccount(ctx, tx, account); err != nil {
-			return err
-		}
-		var login, paused bool
-		if err := tx.QueryRow(ctx, `SELECT status = 'login_required', coalesce(blocked_until > now(), false) FROM drive_accounts WHERE id = $1`, account).
-			Scan(&login, &paused); err != nil {
-			return fmt.Errorf("查询 115 账号: %w", err)
-		}
-		if login {
-			return p115.ErrLoginRequired
-		}
-		if paused {
-			return drive.ErrPaused
-		}
-		if _, err := tx.Exec(ctx, `
-			UPDATE file_steps s SET reason = '', updated_at = now() FROM drive_files f
-			WHERE f.id = s.file_id AND f.account_id = $1 AND s.step = 'probe' AND s.status = 'pending' AND s.reason IN `+stoppedProbe, account); err != nil {
-			return fmt.Errorf("继续探测: %w", err)
-		}
-		return nil
-	})
 }
 
 // inspect 读一个文件的信息。

@@ -691,7 +691,7 @@ func saveResult(ctx context.Context, tx pgx.Tx, v *video) error {
 	return err
 }
 
-// saveWork 保存作品并定下分类。已经有的只更新资料，不换分类。
+// saveWork 保存作品并定下分类。已有文件进了媒体库的，和手动指定过分类的，只更新资料，不换分类。
 func saveWork(ctx context.Context, tx pgx.Tx, w tmdb.Work) (id int64, err error) {
 	rows, err := tx.Query(ctx, `SELECT key FROM libraries WHERE NOT enabled`)
 	if err != nil {
@@ -710,7 +710,10 @@ func saveWork(ctx context.Context, tx pgx.Tx, w tmdb.Work) (id int64, err error)
 		INSERT INTO works (kind, tmdb_id, title, original_title, year, poster, genres, type, language, countries, library_id)
 		SELECT $1, $2, $3, $4, nullif($5, 0), $6, $7, $8, $9, $10, id FROM libraries WHERE key = $11
 		ON CONFLICT (kind, tmdb_id) DO UPDATE SET title = EXCLUDED.title, original_title = EXCLUDED.original_title, year = EXCLUDED.year,
-			poster = EXCLUDED.poster, genres = EXCLUDED.genres, type = EXCLUDED.type, language = EXCLUDED.language, countries = EXCLUDED.countries
+			poster = EXCLUDED.poster, genres = EXCLUDED.genres, type = EXCLUDED.type, language = EXCLUDED.language, countries = EXCLUDED.countries,
+			library_id = CASE WHEN works.library_manual OR EXISTS (
+				SELECT FROM file_matches m JOIN drive_files f ON f.id = m.file_id JOIN pending_groups g ON g.id = f.group_id
+				WHERE m.work_id = works.id AND g.place IN ('organizing', 'library')) THEN works.library_id ELSE EXCLUDED.library_id END
 		RETURNING id`, w.Kind, w.ID, w.Title, w.OriginalTitle, w.Year, w.Poster, append([]int{}, w.Genres...), w.Type, w.Language,
 		append([]string{}, w.Countries...), category).Scan(&id)
 	return id, err

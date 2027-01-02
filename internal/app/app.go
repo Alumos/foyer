@@ -81,7 +81,7 @@ func Run(ctx context.Context, cfg config.Config, log *slog.Logger, version strin
 
 	srv := &http.Server{
 		Handler: server.New(server.Options{
-			Pool: pool, Drive: drives, Scans: scans, Identify: identify, Inspect: inspect, Settings: options, TMDb: movies, Log: log, Version: version, ServerID: drive.ServerID(key), Web: web,
+			Pool: pool, Drive: drives, Scans: scans, Identify: identify, Settings: options, TMDb: movies, Log: log, Version: version, ServerID: drive.ServerID(key), Web: web,
 		}),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       2 * time.Minute,

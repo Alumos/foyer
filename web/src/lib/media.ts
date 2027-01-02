@@ -94,20 +94,20 @@ export function changeScan(id: number, action: "stop" | "resume") {
   return api<void>("POST", `/api/scans/${id}/${action}`)
 }
 
-type StoppedProbe = {
+type StoppedAccount = {
   accountId: number
   reason: "blocked" | "login_required"
 }
 
-/** 因风控或登录失效停下的探测，每个账号最多一条。 */
-export const stoppedProbesQuery = queryOptions({
-  queryKey: ["stopped-probes"],
-  queryFn: () => api<StoppedProbe[]>("GET", "/api/probes/stopped"),
+/** 探测、整理因风控或登录失效停下的账号。 */
+export const stoppedAccountsQuery = queryOptions({
+  queryKey: ["stopped-accounts"],
+  queryFn: () => api<StoppedAccount[]>("GET", "/api/drive/stopped"),
   refetchInterval: 15_000,
 })
 
-export function resumeProbe(account: number) {
-  return api<void>("POST", `/api/drive/accounts/${account}/probe/resume`)
+export function resumeAccount(account: number) {
+  return api<void>("POST", `/api/drive/accounts/${account}/resume`)
 }
 
 // 顺序和后端的步骤一致。
@@ -228,7 +228,7 @@ const messages: Record<string, string> = {
   not_found: "已经不存在，请刷新",
   folder_conflict: "三个目录不能相同、互相包含，也不能是全部文件",
   scan_active: "这个账号正在扫描，请先停止",
-  unmatched_moving: "正在移动未识别的文件，请稍后再试",
+  files_moving: "正在移动文件，请稍后再试",
   scan_stale: "这次扫描不能继续，请重新扫描",
   media_not_enabled: "这个账号还没有启用",
   name_taken: "已有同名的分类",

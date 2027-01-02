@@ -18,8 +18,11 @@ import (
 // 移动没有完成时，过这么久再试。
 const moveRetry = 5 * time.Minute
 
-// ErrMoving 表示正在移动未识别的文件，这时扫描会把移到一半的文件当成不见了。
-var ErrMoving = errors.New("正在移动未识别的文件")
+// movingGroup 是正在移动的组，这时扫描会把移到一半的文件当成不见了。
+const movingGroup = `place IN ('moving', 'splitting', 'organizing')`
+
+// ErrMoving 表示正在移动文件，要等移完再扫描。
+var ErrMoving = errors.New("正在移动文件")
 
 type unmatchedGroup struct {
 	ID, Account int64
@@ -35,7 +38,8 @@ type unmatchedGroup struct {
 func (i *Identifier) moveUnmatched(ctx context.Context) error {
 	rows, err := i.pool.Query(ctx, `
 		SELECT g.id, g.account_id, g.drive_id, g.name, g.dir, g.place FROM pending_groups g
-		WHERE (g.move_at IS NULL OR g.move_at <= now()) AND (g.place IN ('moving', 'splitting') OR g.place = 'pending' AND g.settled_at IS NOT NULL
+		WHERE NOT EXISTS (SELECT FROM drive_accounts WHERE id = g.account_id AND stopped <> '')
+			AND (g.move_at IS NULL OR g.move_at <= now()) AND (g.place IN ('moving', 'splitting') OR g.place = 'pending' AND g.settled_at IS NOT NULL
 			AND EXISTS (SELECT FROM drive_files f JOIN file_steps s ON s.file_id = f.id
 				WHERE f.group_id = g.id AND s.step = 'identify' AND s.status = 'failed')
 			AND NOT EXISTS (SELECT FROM drive_files f LEFT JOIN file_steps s ON s.file_id = f.id AND s.step = 'identify'
@@ -49,10 +53,22 @@ func (i *Identifier) moveUnmatched(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("查询未识别的文件: %w", err)
 	}
+	stopped := map[int64]bool{}
 	for _, g := range groups {
+		if stopped[g.Account] {
+			continue
+		}
 		if err := i.moveGroup(ctx, g); err != nil {
 			if ctx.Err() != nil {
 				return nil
+			}
+			if reason := stopReason(err); reason != "" {
+				i.log.Warn("移到未识别停止", "account", g.Account, "group", g.ID, "reason", reason, "error", err)
+				stopped[g.Account] = true
+				if err := stopAccount(ctx, i.pool, g.Account, reason); err != nil {
+					return err
+				}
+				continue
 			}
 			i.log.Warn("移到未识别没有完成，稍后再试", "group", g.ID, "error", err)
 			if _, err := i.pool.Exec(ctx, `UPDATE pending_groups SET move_at = now() + make_interval(secs => $2) WHERE id = $1`,
@@ -76,7 +92,10 @@ func (i *Identifier) moveGroup(ctx context.Context, g unmatchedGroup) error {
 		}
 	}
 
-	rows, err := i.pool.Query(ctx, `SELECT file_id FROM drive_files WHERE group_id = $1 ORDER BY id`, g.ID)
+	// 原盘文件夹里的字幕跟着文件夹走，不单独移出来。
+	rows, err := i.pool.Query(ctx, `
+		SELECT file_id FROM drive_files f WHERE group_id = $1
+			AND NOT EXISTS (SELECT FROM drive_files d WHERE d.account_id = f.account_id AND d.disc AND d.file_id = f.parent_id) ORDER BY id`, g.ID)
 	if err != nil {
 		return fmt.Errorf("查询要移动的文件: %w", err)
 	}
@@ -120,14 +139,16 @@ func (i *Identifier) moveGroup(ctx context.Context, g unmatchedGroup) error {
 // claim 记下这一组要移动。扫描正在进行时不动，g.Place 保持 pending。
 func (i *Identifier) claim(ctx context.Context, g *unmatchedGroup, unmatchedDir string) error {
 	rows, err := i.pool.Query(ctx, `
-		SELECT f.id, f.name, f.parent_id, f.kind, coalesce(s.status, '') FROM drive_files f
+		SELECT f.id, f.file_id, f.name, f.parent_id, f.kind, f.disc, coalesce(s.status, '') FROM drive_files f
 		LEFT JOIN file_steps s ON s.file_id = f.id AND s.step = 'identify' WHERE f.group_id = $1 ORDER BY f.id`, g.ID)
 	if err != nil {
 		return fmt.Errorf("查询要移动的文件: %w", err)
 	}
 	type member struct {
-		ID                         int64
-		Name, Parent, Kind, Status string
+		ID                          int64
+		DriveID, Name, Parent, Kind string
+		Disc                        bool
+		Status                      string
 	}
 	members, err := pgx.CollectRows(rows, pgx.RowToStructByPos[member])
 	if err != nil {
@@ -149,6 +170,12 @@ func (i *Identifier) claim(ctx context.Context, g *unmatchedGroup, unmatchedDir 
 		// 字幕按同一个目录里的视频对应，对不上的留在原处。
 		for _, sub := range members {
 			if sub.Kind != "subtitle" {
+				continue
+			}
+			if at := slices.IndexFunc(members, func(m member) bool { return m.Disc && m.DriveID == sub.Parent }); at >= 0 {
+				if members[at].Status == "failed" {
+					failed = append(failed, sub.ID)
+				}
 				continue
 			}
 			var names []string
