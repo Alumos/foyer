@@ -25,6 +25,8 @@ type File struct {
 	PickCode string
 	// Duration 只有 115 识别出的视频才有。
 	Duration time.Duration
+	// Complete 表示文件已经传完，目录总是 true。
+	Complete bool
 	Modified time.Time
 }
 
@@ -60,6 +62,8 @@ func (c *Client) List(ctx context.Context, dir string, offset, limit int) (Page,
 			PickCode string `json:"pc"`
 			Seconds  number `json:"play_long"`
 			Modified id     `json:"t"`
+			// 传完的文件是 1。没有这个字段时只看 SHA1。
+			State *number `json:"sta"`
 		} `json:"data"`
 	}
 	err := c.call(ctx, request{op: op, url: "https://webapi.115.com/files", query: url.Values{
@@ -81,11 +85,12 @@ func (c *Client) List(ctx context.Context, dir string, offset, limit int) (Page,
 	for _, d := range out.Data {
 		f := File{Name: d.Name, PickCode: d.PickCode, Modified: parseTime(string(d.Modified))}
 		if d.FID == "" {
-			f.ID, f.ParentID, f.Dir = string(d.CID), string(d.PID), true
+			f.ID, f.ParentID, f.Dir, f.Complete = string(d.CID), string(d.PID), true, true
 		} else {
 			f.ID, f.ParentID = string(d.FID), string(d.CID)
 			f.Size, f.SHA1 = int64(d.Size), d.SHA1
 			f.Duration = time.Duration(d.Seconds) * time.Second
+			f.Complete = d.SHA1 != "" && (d.State == nil || *d.State == 1)
 		}
 		page.Files = append(page.Files, f)
 	}

@@ -26,6 +26,8 @@ const (
 	CheckInterval = 30 * time.Minute
 	// 触发风控后，这段时间内不让后台任务使用该账号。
 	blockPause = 30 * time.Minute
+	// 后台任务对同一个账号两次请求之间的间隔。
+	backgroundInterval = 2 * time.Second
 )
 
 var (
@@ -74,6 +76,10 @@ type Service struct {
 	// 115 要求改动一个一个来。管理员很少同时操作，所有账号共用一把锁就够。
 	changing chan struct{}
 
+	paceMu sync.Mutex
+	pace   time.Duration
+	next   map[int64]time.Time // 每个账号下一次后台请求的最早时间
+
 	linkMu sync.Mutex
 	links  map[linkKey]cachedLink
 	flight singleflight.Group
@@ -88,7 +94,8 @@ func New(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger, key []byte, 
 	if dial == nil {
 		dial = func(cred p115.Credentials) Client { return p115.New(nil, cred) }
 	}
-	return &Service{ctx: ctx, pool: pool, log: log, aead: aead, dial: dial, changing: make(chan struct{}, 1), links: map[linkKey]cachedLink{}}, nil
+	return &Service{ctx: ctx, pool: pool, log: log, aead: aead, dial: dial, changing: make(chan struct{}, 1),
+		pace: backgroundInterval, next: map[int64]time.Time{}, links: map[linkKey]cachedLink{}}, nil
 }
 
 const accountColumns = `id, user_id, name, app, status, blocked_until, space_total, space_used, checked_at`
@@ -262,7 +269,39 @@ func (s *Service) CheckAll(ctx context.Context) error {
 
 // List 列出目录，由用户触发。
 func (s *Service) List(ctx context.Context, id int64, dir string, offset, limit int) (p115.Page, error) {
-	se, err := s.connect(ctx, id, false)
+	return s.list(ctx, id, dir, offset, limit, false)
+}
+
+// BackgroundList 供后台任务列目录：按账号限速，风控暂停期内返回 ErrPaused。
+func (s *Service) BackgroundList(ctx context.Context, id int64, dir string, offset, limit int) (p115.Page, error) {
+	if err := s.wait(ctx, id); err != nil {
+		return p115.Page{}, err
+	}
+	return s.list(ctx, id, dir, offset, limit, true)
+}
+
+// wait 等到这个账号可以发下一次后台请求。
+func (s *Service) wait(ctx context.Context, id int64) error {
+	s.paceMu.Lock()
+	now := time.Now()
+	at := s.next[id]
+	if at.Before(now) {
+		at = now
+	}
+	s.next[id] = at.Add(s.pace)
+	s.paceMu.Unlock()
+	timer := time.NewTimer(at.Sub(now))
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (s *Service) list(ctx context.Context, id int64, dir string, offset, limit int, background bool) (p115.Page, error) {
+	se, err := s.connect(ctx, id, background)
 	if err != nil {
 		return p115.Page{}, err
 	}
@@ -273,8 +312,10 @@ func (s *Service) List(ctx context.Context, id int64, dir string, offset, limit 
 
 // Mkdir、Rename、Move、Delete 由用户触发，会改动网盘里的文件。
 
-func (s *Service) Mkdir(ctx context.Context, id int64, parent, name string) error {
-	return s.change(ctx, id, func(c Client) error { _, err := c.Mkdir(ctx, parent, name); return err })
+// Mkdir 返回新目录的 ID。
+func (s *Service) Mkdir(ctx context.Context, id int64, parent, name string) (dir string, err error) {
+	err = s.change(ctx, id, func(c Client) (err error) { dir, err = c.Mkdir(ctx, parent, name); return err })
+	return dir, err
 }
 
 func (s *Service) Rename(ctx context.Context, id int64, fileID, name string) error {

@@ -183,23 +183,29 @@ func TestErrors(t *testing.T) {
 }
 
 func TestList(t *testing.T) {
-	const body = `{"state":true,"cid":%s,"count":"2","path":[{"cid":0,"name":"根目录"},{"cid":"12","name":"影视"}],"data":[
+	const body = `{"state":true,"cid":%s,"count":"4","path":[{"cid":0,"name":"根目录"},{"cid":"12","name":"影视"}],"data":[
 		{"cid":3012345678901234567,"pid":"12","n":"剧集","pc":"d1","t":"1800000000"},
-		{"fid":"3012345678901234568","cid":12,"n":"a.mkv","s":"73014444032","sha":"AB","pc":"p1","play_long":5400.5,"t":"2027-01-15 16:00"}]}`
+		{"fid":"3012345678901234568","cid":12,"n":"a.mkv","s":"73014444032","sha":"AB","pc":"p1","play_long":5400.5,"t":"2027-01-15 16:00","sta":1},
+		{"fid":"3","cid":12,"n":"b.mkv","sha":"CD","sta":"0"},{"fid":"4","cid":12,"n":"c.mkv","sha":"","sta":1}]}`
 	page, err := reply(200, fmt.Sprintf(body, `"12"`)).List(t.Context(), "12", 0, 50)
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := []File{
-		{ID: "3012345678901234567", ParentID: "12", Name: "剧集", Dir: true, PickCode: "d1", Modified: time.Unix(1800000000, 0)},
+		{ID: "3012345678901234567", ParentID: "12", Name: "剧集", Dir: true, Complete: true, PickCode: "d1", Modified: time.Unix(1800000000, 0)},
 		{ID: "3012345678901234568", ParentID: "12", Name: "a.mkv", Size: 73014444032, SHA1: "AB", PickCode: "p1", Duration: 90 * time.Minute,
-			Modified: time.Unix(1800000000, 0)},
+			Complete: true, Modified: time.Unix(1800000000, 0)},
+		// 状态不是 1，或者没有 SHA1，都是还没传完。
+		{ID: "3", ParentID: "12", Name: "b.mkv", SHA1: "CD"},
+		{ID: "4", ParentID: "12", Name: "c.mkv"},
 	}
 	// 时区写法不同，统一后再比较。
 	for i := range page.Files {
-		page.Files[i].Modified = page.Files[i].Modified.Local()
+		if !page.Files[i].Modified.IsZero() {
+			page.Files[i].Modified = page.Files[i].Modified.Local()
+		}
 	}
-	if !slices.Equal(page.Files, want) || page.Total != 2 || len(page.Path) != 2 || page.Path[1] != (Folder{"12", "影视"}) {
+	if !slices.Equal(page.Files, want) || page.Total != 4 || len(page.Path) != 2 || page.Path[1] != (Folder{"12", "影视"}) {
 		t.Errorf("得到 %+v", page)
 	}
 	// 目录不存在时 115 返回根目录，不能当成这个目录的内容。
