@@ -177,6 +177,14 @@ export function workTitle({ title, year }: Pick<Work, "title" | "year">) {
   return year ? `${title} (${year})` : title
 }
 
+/** 字幕和视频同名，只留下语言、序号和扩展名，例如 .zh-CN.2.srt。 */
+export function subtitleTail(name: string) {
+  const tail = name.match(
+    /(?:\.[a-z]{2}(?:-[A-Z]{2})?)?(?:\.(?:forced|sdh))?(?:\.\d+)?\.[a-z]+$/
+  )
+  return tail ? tail[0] : ` ${name}`
+}
+
 /** 除了视频，还有什么一起移走。 */
 export function planSummary(
   plan: Pick<Planned, "work" | "videos" | "subtitles" | "extras" | "others">

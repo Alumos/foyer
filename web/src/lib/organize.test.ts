@@ -1,7 +1,12 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 
-import { organizeFailure, planSummary, recordText } from "./organize.ts"
+import {
+  organizeFailure,
+  planSummary,
+  recordText,
+  subtitleTail,
+} from "./organize.ts"
 
 const record = {
   kind: "organize" as const,
@@ -47,4 +52,17 @@ test("planSummary", () => {
 test("organizeFailure", () => {
   assert.equal(organizeFailure("subtitle"), "有字幕对不上视频")
   assert.equal(organizeFailure("别的"), "整理失败")
+})
+
+test("subtitleTail", () => {
+  const name = "某片 (2026) {tmdb-1} - 2160p.H.265.TrueHD.Atmos.7.1-XH"
+  for (const tail of [
+    ".zh-CN.srt",
+    ".zh-CN.2.ass",
+    ".en.forced.srt",
+    ".ja.idx",
+  ]) {
+    assert.equal(subtitleTail(name + tail), tail)
+  }
+  assert.equal(subtitleTail(`${name}.srt`), ".srt")
 })

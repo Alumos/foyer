@@ -27,6 +27,7 @@ import {
 } from "@/components/ui/empty"
 import { FieldError } from "@/components/ui/field"
 import { Skeleton } from "@/components/ui/skeleton"
+import { WorkTitle } from "@/components/work-title"
 import { formatDate } from "@/lib/format"
 import { identifyError, type PendingFile } from "@/lib/identify"
 import { librariesQuery } from "@/lib/media"
@@ -42,7 +43,7 @@ import {
   worksPerPage,
   type OrganizeRecord,
 } from "@/lib/organize"
-import { cn } from "@/lib/utils"
+import { cn, touchArea } from "@/lib/utils"
 
 export function OrganizeRecords() {
   const [page, setPage] = useState(0)
@@ -101,29 +102,24 @@ function RecordRow({ record }: { record: OrganizeRecord }) {
   )
 
   return (
-    <li className="flex flex-wrap items-center gap-3 py-3">
-      <Poster name={record.work.poster} className="w-11" />
-      <div className="min-w-0 flex-1 basis-40">
-        <div className="wrap-break-word">
-          {title}
-          {record.videos > 1 && (
-            <span className="text-muted-foreground">
-              {" "}
-              · {record.videos} 个视频
-            </span>
-          )}
-        </div>
-        <div
-          className={cn("text-muted-foreground", failed && "text-destructive")}
-        >
+    <li className="flex items-center gap-3 py-3">
+      <Poster name={record.work.poster} className="w-14 shadow-sm" />
+      <div className="min-w-0 flex-1">
+        <WorkTitle work={record.work} className="text-base md:text-base" />
+        <p className={cn("mt-0.5", failed && "text-destructive")}>
           {recordText(record)}
-        </div>
-        <div className="text-muted-foreground tabular-nums">
-          {formatDate(record.at)}
-        </div>
+        </p>
+        <p className="mt-1 text-xs text-muted-foreground tabular-nums">
+          {[
+            formatDate(record.at),
+            record.videos > 1 && `${record.videos} 个视频`,
+          ]
+            .filter(Boolean)
+            .join(" · ")}
+        </p>
         {act.error && <FieldError>{identifyError(act.error)}</FieldError>}
       </div>
-      <div className="flex gap-2 max-sm:w-full max-sm:justify-end">
+      <div className="flex shrink-0 items-center gap-2 max-sm:flex-col-reverse max-sm:gap-4">
         {record.undoable && (
           <>
             <DropdownMenu>
@@ -131,7 +127,8 @@ function RecordRow({ record }: { record: OrganizeRecord }) {
                 render={
                   <Button
                     variant="outline"
-                    className="max-xl:h-11"
+                    size="sm"
+                    className={cn("text-xs font-normal", touchArea)}
                     disabled={act.isPending}
                   >
                     更正
@@ -173,6 +170,8 @@ function RecordRow({ record }: { record: OrganizeRecord }) {
             </DropdownMenu>
             <SubmitButton
               variant="outline"
+              size="sm"
+              className={cn("text-xs font-normal", touchArea)}
               mutation={act}
               onClick={() => act.mutate(() => actOnRuns("undo", record.runs))}
             >
@@ -183,6 +182,8 @@ function RecordRow({ record }: { record: OrganizeRecord }) {
         {(record.again || failed) && (
           <SubmitButton
             variant="outline"
+            size="sm"
+            className={cn("text-xs font-normal", touchArea)}
             mutation={act}
             onClick={() =>
               act.mutate(() =>
